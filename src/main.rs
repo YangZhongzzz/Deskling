@@ -1,3 +1,4 @@
+mod bubble;
 mod config;
 mod geom;
 mod sprite;

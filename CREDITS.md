@@ -13,3 +13,10 @@ DIYPets is dual-licensed under MIT OR Apache-2.0. Copyright and full license tex
 - Apache-2.0: <https://github.com/smresponsibilities/diypets/blob/main/LICENSE>
 
 The vendored files retain their provenance comments; function bodies are kept faithful to upstream.
+
+## Bundled font
+
+`assets/fonts/cjk.ttf` is a subset of **Noto Sans CJK SC** (Google, SIL Open Font License 1.1), generated with `pyftsubset` to cover the app's default dialogue glyphs plus printable ASCII.
+
+- Upstream: <https://github.com/googlefonts/noto-cjk>
+- OFL 1.1: <https://openfontlicense.org/>
