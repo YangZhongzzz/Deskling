@@ -7,11 +7,12 @@ mod config;
 mod frame;
 mod fullscreen;
 mod geom;
-mod hover;
 mod pet;
 mod settings;
 mod sprite;
 mod vendor;
+#[cfg(windows)]
+mod cursor;
 #[cfg(windows)]
 mod settings_win;
 #[cfg(windows)]

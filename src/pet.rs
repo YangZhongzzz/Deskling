@@ -104,10 +104,6 @@ pub fn new_pet(corner: Corner, work: Rect, size: (u32, u32)) -> Pet {
 }
 
 impl Pet {
-    pub fn on_hover_enter(&mut self) {
-        self.spring.trigger_hop();
-    }
-
     pub fn on_click(&mut self, rng: &mut Rng, lines: &[String]) {
         let line = if lines.is_empty() {
             DEFAULT_LINES[(rng.next_u32() as usize) % DEFAULT_LINES.len()].to_string()
@@ -236,18 +232,6 @@ mod tests {
             assert!(out.scales.1 <= 1.0001, "scale_y {} at t {t}", out.scales.1);
             t += 0.016;
         }
-    }
-
-    #[test]
-    fn hover_enter_stretches_without_state_change() {
-        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
-        p.state = State::Clicked;
-        p.bubble_line = Some("好呀".into());
-        p.on_hover_enter();
-        assert_eq!(p.state, State::Clicked);
-        assert_eq!(p.bubble_line.as_deref(), Some("好呀"));
-        assert_eq!(p.spring.scale_x, 0.88);
-        assert_eq!(p.spring.scale_y, 1.14);
     }
 
     #[test]

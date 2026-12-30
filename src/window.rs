@@ -15,27 +15,26 @@ use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, DIB_RGB_COLORS, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer,
-    PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, SystemParametersInfoW, TrackPopupMenu,
-    TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, MF_STRING, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    TPM_NONOTIFY, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    PostQuitMessage, RegisterClassW, SetCursor, SetTimer, ShowWindow, SystemParametersInfoW,
+    TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HCURSOR,
+    HTCLIENT, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SW_SHOWNA,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_NONOTIFY, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND,
+    WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use crate::anim::{next_idle_interval, Rng};
 use crate::bubble;
 use crate::config::Config;
-use crate::frame::{compose_frame, sprite_x_offset, sprite_y_offset, Frame};
+use crate::cursor::PetCursor;
+use crate::frame::{compose_frame, Frame};
 use crate::fullscreen::is_covering_fullscreen;
 use crate::geom::Rect;
-use crate::hover::{build_glow_layer, scale_glow, GlowLayer, HOVER_PAD};
 use crate::pet::{corner_anchor, is_click, new_pet, release_pos, resolve_start_pos, Pet, State};
 use crate::sprite::{scale_nearest, Sprite};
 
@@ -44,15 +43,13 @@ const ID_CYCLE_SIZE: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_SETTINGS: usize = 4;
 
-const WM_MOUSELEAVE: u32 = 0x02A3;
 
 struct App {
     cfg: Config,
     font: Font,
     base_sprite: Sprite,
     display_sprite: Sprite,
-    base_glow: GlowLayer,
-    display_glow: GlowLayer,
+    cursor: PetCursor,
     pet: Pet,
     rng: Rng,
     work: Rect,
@@ -64,7 +61,6 @@ struct App {
     idle_timer: f32,
     idle_interval: f32,
     hidden: bool,
-    hovered: bool,
 }
 
 static mut APP: Option<App> = None;
@@ -93,25 +89,17 @@ unsafe fn render(hwnd: HWND) {
         .bubble
         .as_deref()
         .map(|line| bubble::render_bubble(line, &app.font, app.cfg.scale));
-    let pad = HOVER_PAD * app.cfg.scale;
-    let glow = if app.hovered {
-        Some(&app.display_glow)
-    } else {
-        None
-    };
     let frame = compose_frame(
         &app.display_sprite,
         bubble.as_ref(),
-        glow,
-        pad,
         params.scales.0,
         params.scales.1,
     );
 
     let (pet_x, pet_y) = app.pet.pos;
     let bubble_h = bubble.as_ref().map(|b| b.height).unwrap_or(0);
-    let win_x = pet_x - sprite_x_offset(frame.width, app.display_sprite.width) as i32;
-    let win_y = pet_y - sprite_y_offset(bubble_h, pad) as i32;
+    let win_x = pet_x - ((frame.width - app.display_sprite.width) / 2) as i32;
+    let win_y = pet_y - bubble_h as i32;
 
     let should_hide = if app.cfg.hide_on_fullscreen {
         let mon = Rect {
@@ -258,7 +246,6 @@ unsafe fn cycle_size() {
     let app = APP.as_mut().expect("app not initialized");
     app.cfg.scale = app.cfg.scale % 4 + 1;
     app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
-    app.display_glow = scale_glow(&app.base_glow, app.cfg.scale);
     app.pet.size = (app.display_sprite.width, app.display_sprite.height);
     if app.cfg.pos.is_none() {
         app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
@@ -281,7 +268,6 @@ unsafe extern "system" fn wndproc(
                 app.press_pos = (cursor.x, cursor.y);
                 app.drag_offset = (cursor.x - app.pet.pos.0, cursor.y - app.pet.pos.1);
                 app.dragging = true;
-                app.hovered = false;
             }
             let _ = SetCapture(hwnd);
         }
@@ -295,12 +281,6 @@ unsafe extern "system" fn wndproc(
                         cursor.y - app.drag_offset.1,
                     ));
                 }
-            } else {
-                if !app.hovered {
-                    app.hovered = true;
-                    app.pet.on_hover_enter();
-                }
-                arm_track_mouse(hwnd);
             }
         }
         WM_LBUTTONUP => {
@@ -334,9 +314,14 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_RBUTTONUP => show_menu(hwnd),
-        WM_MOUSELEAVE => {
-            let app = APP.as_mut().expect("app not initialized");
-            app.hovered = false;
+        WM_SETCURSOR => {
+            let hit = (_lparam.0 & 0xFFFF) as u32;
+            if hit == HTCLIENT {
+                let app = APP.as_ref().expect("app not initialized");
+                SetCursor(HCURSOR(app.cursor.hicon.0));
+                return LRESULT(1);
+            }
+            return DefWindowProcW(hwnd, msg, wparam, _lparam);
         }
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as usize;
@@ -352,6 +337,9 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_DESTROY => {
+            if let Some(app) = APP.take() {
+                app.cursor.destroy();
+            }
             let _ = KillTimer(hwnd, 1);
             PostQuitMessage(0);
         }
@@ -380,14 +368,12 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
         let _ = RegisterClassW(&wc);
 
         let display_sprite = scale_nearest(&base_sprite, cfg.scale);
-        let base_glow = build_glow_layer(&base_sprite);
-        let display_glow = scale_glow(&base_glow, cfg.scale);
+        let cursor = PetCursor::new(&base_sprite);
         let work = work_area();
         let works = all_work_areas();
         let mut pet = new_pet(cfg.corner, work, (display_sprite.width, display_sprite.height));
         pet.pos = resolve_start_pos(&cfg, &works, pet.size);
         pet.anim_strength = cfg.anim_strength;
-        let pad = HOVER_PAD * cfg.scale;
 
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -396,8 +382,8 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
             WS_POPUP,
             0,
             0,
-            (display_sprite.width + 2 * pad) as i32,
-            (display_sprite.height + 2 * pad) as i32,
+            display_sprite.width as i32,
+            display_sprite.height as i32,
             None,
             None,
             instance,
@@ -413,8 +399,7 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
             font,
             base_sprite,
             display_sprite,
-            base_glow,
-            display_glow,
+            cursor,
             pet,
             rng,
             work,
@@ -426,12 +411,10 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
             idle_timer: 0.0,
             idle_interval,
             hidden: false,
-            hovered: false,
         });
 
         let _ = SetTimer(hwnd, 1, 16, None);
         let _ = ShowWindow(hwnd, SW_SHOWNA);
-        arm_track_mouse(hwnd);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -466,16 +449,6 @@ unsafe fn work_area() -> Rect {
             h: GetSystemMetrics(SM_CYSCREEN),
         }
     }
-}
-
-unsafe fn arm_track_mouse(hwnd: HWND) {
-    let mut tme = TRACKMOUSEEVENT {
-        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: TME_LEAVE,
-        hwndTrack: hwnd,
-        dwHoverTime: 0,
-    };
-    let _ = TrackMouseEvent(&mut tme);
 }
 
 struct MonitorCollect {
@@ -548,7 +521,6 @@ pub(crate) fn update_config(new: Config) {
         let app = APP.as_mut().expect("app not initialized");
         app.cfg = new;
         app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
-        app.display_glow = scale_glow(&app.base_glow, app.cfg.scale);
         app.pet.size = (app.display_sprite.width, app.display_sprite.height);
         let works = all_work_areas();
         app.pet.pos = resolve_start_pos(&app.cfg, &works, app.pet.size);
