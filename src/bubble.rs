@@ -72,6 +72,20 @@ pub fn render_bubble(text: &str, font: &Font, scale: u32) -> Bubble {
     let pad_y = 8 * s;
     let tail_h = 8 * s;
 
+    let mut vis_top = f32::INFINITY;
+    let mut vis_bottom = f32::NEG_INFINITY;
+    for line in &lines {
+        for ch in line.chars() {
+            let (m, _) = font.rasterize(ch, font_px);
+            vis_top = vis_top.min(m.ymin as f32);
+            vis_bottom = vis_bottom.max(m.ymin as f32 + m.height as f32);
+        }
+    }
+    if !vis_top.is_finite() {
+        vis_top = 0.0;
+        vis_bottom = font_px;
+    }
+
     let longest = lines
         .iter()
         .map(|l| line_width(font, l, font_px))
@@ -79,6 +93,8 @@ pub fn render_bubble(text: &str, font: &Font, scale: u32) -> Bubble {
     let box_w = (longest.ceil() as u32 + pad_x * 2).clamp(32 * s, 360);
     let text_h = lines.len() as u32 * line_h + (lines.len() as u32).saturating_sub(1) * line_gap;
     let box_h = text_h + pad_y * 2;
+    let block_h = (lines.len() as f32 - 1.0) * line_h as f32 + (vis_bottom - vis_top);
+    let top = ((box_h as f32 - block_h) / 2.0) - lm.ascent - vis_top;
     let total_w = box_w;
     let total_h = box_h + tail_h;
 
@@ -140,7 +156,7 @@ pub fn render_bubble(text: &str, font: &Font, scale: u32) -> Bubble {
     for (li, line) in lines.iter().enumerate() {
         let lw = line_width(font, line, font_px);
         let mut pen_x = (box_w as f32 - lw) / 2.0;
-        let baseline_y = pad_y as f32 + lm.ascent + li as f32 * (line_h + line_gap) as f32;
+        let baseline_y = top + lm.ascent + li as f32 * (line_h + line_gap) as f32;
         for ch in line.chars() {
             let (m, bitmap) = font.rasterize(ch, font_px);
             let gx = pen_x + m.xmin as f32;
@@ -194,5 +210,35 @@ mod tests {
     fn empty_text_still_renders() {
         let b = render_bubble("", &load_font(), 2);
         assert!(b.width > 0 && b.height > 0);
+    }
+
+    #[test]
+    fn text_is_vertically_centered_in_bubble() {
+        let font = load_font();
+        let scale = 2u32;
+        let b = render_bubble("我", &font, scale);
+        let text_px = 0xFF_FA_F6_EEu32;
+        let mut min_y = u32::MAX;
+        let mut max_y = 0u32;
+        for y in 0..b.height {
+            for x in 0..b.width {
+                if b.pixels[(y * b.width + x) as usize] == text_px {
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert!(min_y < max_y, "no solid text pixels found");
+        let tail_h = 8 * scale;
+        let box_h = b.height - tail_h;
+        let top_margin = min_y;
+        let bottom_margin = box_h - 1 - max_y;
+        assert!(top_margin > 2, "text too close to top: {top_margin}");
+        assert!(bottom_margin > 2, "text too close to bottom: {bottom_margin}");
+        let drift = top_margin as i32 - bottom_margin as i32;
+        assert!(
+            drift.abs() <= 3,
+            "text not centered: top {top_margin}, bottom {bottom_margin}"
+        );
     }
 }
