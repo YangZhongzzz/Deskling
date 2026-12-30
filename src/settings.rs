@@ -1,4 +1,47 @@
-pub fn next_scale(scale: u32) -> u32 {
+use crate::config::{default_lines, Corner, PetConfig};
+
+pub const ANIMATION_STEPS: isize = 200;
+
+pub fn animation_step(value: f32) -> isize {
+    (value.clamp(0.0, 2.0) * ANIMATION_STEPS as f32 / 2.0).round() as isize
+}
+
+pub fn animation_value(step: isize) -> f32 {
+    step.clamp(0, ANIMATION_STEPS) as f32 * 2.0 / ANIMATION_STEPS as f32
+}
+
+pub enum PetChange {
+    ScaleDown,
+    ScaleUp,
+    Animation(f32),
+    Corner(Corner),
+    RememberPosition,
+    Snap(bool),
+    AddLine(String),
+    RemoveLine(usize),
+    ResetLines,
+}
+
+impl PetChange {
+    pub fn apply(self, pet: &mut PetConfig, position: (i32, i32)) {
+        match self {
+            Self::ScaleDown => pet.scale = prev_scale(pet.scale),
+            Self::ScaleUp => pet.scale = next_scale(pet.scale),
+            Self::Animation(value) => pet.anim_strength = value,
+            Self::Corner(corner) => {
+                pet.corner = corner;
+                pet.pos = None;
+            }
+            Self::RememberPosition => pet.pos = Some(position),
+            Self::Snap(enabled) => pet.snap_to_corner = enabled,
+            Self::AddLine(text) => add_line(&mut pet.lines, &text),
+            Self::RemoveLine(index) => remove_line(&mut pet.lines, index),
+            Self::ResetLines => pet.lines = default_lines(),
+        }
+    }
+}
+
+fn next_scale(scale: u32) -> u32 {
     if scale >= 4 {
         1
     } else {
@@ -6,7 +49,7 @@ pub fn next_scale(scale: u32) -> u32 {
     }
 }
 
-pub fn prev_scale(scale: u32) -> u32 {
+fn prev_scale(scale: u32) -> u32 {
     if scale <= 1 {
         4
     } else {
@@ -14,70 +57,71 @@ pub fn prev_scale(scale: u32) -> u32 {
     }
 }
 
-pub fn slider_value(x: i32, track: crate::geom::Rect) -> f32 {
-    let span = (track.right() - track.x).max(1) as f32;
-    let t = ((x - track.x) as f32 / span).clamp(0.0, 1.0);
-    t * 2.0
-}
-
-pub fn add_line(lines: &mut Vec<String>, text: &str) {
+fn add_line(lines: &mut Vec<String>, text: &str) {
     let trimmed = text.trim();
     if !trimmed.is_empty() {
         lines.push(trimmed.to_string());
     }
 }
 
-pub fn remove_line(lines: &mut Vec<String>, index: usize) {
+fn remove_line(lines: &mut Vec<String>, index: usize) {
     if index < lines.len() {
         lines.remove(index);
     }
 }
 
-pub fn default_lines() -> Vec<String> {
-    vec![
-        "我在呢".to_string(),
-        "♪".to_string(),
-        "怎么了？".to_string(),
-        "歇一歇吧".to_string(),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::default_pet_config;
 
     #[test]
     fn size_steps_cycle() {
-        assert_eq!(next_scale(4), 1);
-        assert_eq!(prev_scale(1), 4);
-        assert_eq!(next_scale(2), 3);
-        assert_eq!(prev_scale(3), 2);
+        let mut pet = default_pet_config();
+        PetChange::ScaleUp.apply(&mut pet, (0, 0));
+        assert_eq!(pet.scale, 3);
+        pet.scale = 4;
+        PetChange::ScaleUp.apply(&mut pet, (0, 0));
+        assert_eq!(pet.scale, 1);
+        PetChange::ScaleDown.apply(&mut pet, (0, 0));
+        assert_eq!(pet.scale, 4);
     }
 
     #[test]
-    fn slider_value_clamped() {
-        let track = crate::geom::Rect {
-            x: 0,
-            y: 0,
-            w: 100,
-            h: 20,
-        };
-        assert_eq!(slider_value(-10, track), 0.0);
-        assert_eq!(slider_value(50, track), 1.0);
-        assert_eq!(slider_value(110, track), 2.0);
+    fn animation_steps_are_clamped_and_round_trip() {
+        assert_eq!(animation_step(-1.0), 0);
+        assert_eq!(animation_step(0.75), 75);
+        assert_eq!(animation_step(3.0), 200);
+        assert_eq!(animation_value(-1), 0.0);
+        assert_eq!(animation_value(75), 0.75);
+        assert_eq!(animation_value(201), 2.0);
+        let mut pet = default_pet_config();
+        PetChange::Animation(animation_value(75)).apply(&mut pet, (0, 0));
+        assert_eq!(pet.anim_strength, 0.75);
     }
 
     #[test]
     fn line_ops() {
-        let mut lines = vec!["我在呢".to_string()];
-        add_line(&mut lines, "   ");
-        assert_eq!(lines.len(), 1);
-        add_line(&mut lines, " 好呀 ");
-        assert_eq!(lines, vec!["我在呢".to_string(), "好呀".to_string()]);
-        remove_line(&mut lines, 99);
-        assert_eq!(lines.len(), 2);
-        remove_line(&mut lines, 0);
-        assert_eq!(lines, vec!["好呀".to_string()]);
-        assert_eq!(default_lines().len(), 4);
+        let mut pet = default_pet_config();
+        pet.lines = vec!["第一条".into(), "第二条".into(), "第三条".into()];
+        PetChange::AddLine("   ".into()).apply(&mut pet, (0, 0));
+        PetChange::AddLine(" 好呀 ".into()).apply(&mut pet, (0, 0));
+        PetChange::RemoveLine(99).apply(&mut pet, (0, 0));
+        PetChange::RemoveLine(1).apply(&mut pet, (0, 0));
+        assert_eq!(pet.lines, ["第一条", "第三条", "好呀"]);
+        PetChange::ResetLines.apply(&mut pet, (0, 0));
+        assert_eq!(pet.lines, default_pet_config().lines);
+    }
+
+    #[test]
+    fn choosing_corner_clears_the_remembered_position() {
+        let mut pet = default_pet_config();
+        PetChange::RememberPosition.apply(&mut pet, (120, 300));
+        assert_eq!(pet.pos, Some((120, 300)));
+        PetChange::Corner(Corner::TopLeft).apply(&mut pet, (120, 300));
+        assert_eq!(pet.corner, Corner::TopLeft);
+        assert_eq!(pet.pos, None);
+        PetChange::Snap(false).apply(&mut pet, (0, 0));
+        assert!(!pet.snap_to_corner);
     }
 }

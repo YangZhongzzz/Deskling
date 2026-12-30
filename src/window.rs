@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, SetCursor, SetTimer, ShowWindow, SystemParametersInfoW,
     TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HCURSOR,
     HTCLIENT, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SW_SHOWNA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_NONOTIFY, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND,
     WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR,
     WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
@@ -36,6 +36,7 @@ use crate::frame::{compose_frame, Frame};
 use crate::fullscreen::is_covering_fullscreen;
 use crate::geom::Rect;
 use crate::pet::{corner_anchor, is_click, new_pet, release_pos, resolve_start_pos, Pet, State};
+use crate::settings::PetChange;
 use crate::sprite::{scale_nearest, Sprite};
 
 const ID_CYCLE_CORNER: usize = 1;
@@ -75,12 +76,7 @@ unsafe fn instance_index(hwnd: HWND) -> usize {
 }
 
 unsafe fn persist_config() {
-    let app = APP_CONFIG
-        .as_ref()
-        .expect("app config not initialized")
-        .clone();
-    let pets = INSTANCES.iter().map(|i| i.cfg.clone()).collect();
-    let _ = crate::config::save_config(&DesklingConfig { app, pets });
+    let _ = crate::config::save_config(&current_config());
 }
 
 fn utf16(s: &str) -> Vec<u16> {
@@ -241,7 +237,7 @@ unsafe fn show_menu(hwnd: HWND) {
     if GetCursorPos(&mut cursor).is_ok() {
         let _ = TrackPopupMenu(
             menu,
-            TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            TPM_RIGHTBUTTON,
             cursor.x,
             cursor.y,
             0,
@@ -263,6 +259,7 @@ unsafe fn cycle_corner(hwnd: HWND) {
         (app.display_sprite.width, app.display_sprite.height),
     );
     persist_config();
+    crate::settings_win::refresh_options(hwnd);
 }
 
 unsafe fn cycle_size(hwnd: HWND) {
@@ -275,6 +272,7 @@ unsafe fn cycle_size(hwnd: HWND) {
         app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
     }
     persist_config();
+    crate::settings_win::refresh_options(hwnd);
 }
 
 unsafe extern "system" fn wndproc(
@@ -356,7 +354,7 @@ unsafe extern "system" fn wndproc(
             match id {
                 ID_CYCLE_CORNER => cycle_corner(hwnd),
                 ID_CYCLE_SIZE => cycle_size(hwnd),
-                ID_SETTINGS => show_settings(),
+                ID_SETTINGS => crate::settings_win::show(hwnd),
                 ID_QUIT => {
                     let _ = KillTimer(hwnd, 1);
                     PostQuitMessage(0);
@@ -457,9 +455,11 @@ pub fn run(config: DesklingConfig, base_sprite: Sprite, font: Font) -> ! {
         }
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if !crate::settings_win::translate_message(&msg) {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
     }
     std::process::exit(0)
@@ -555,29 +555,63 @@ pub(crate) fn current_config() -> DesklingConfig {
     }
 }
 
-pub(crate) fn pet_position() -> (i32, i32) {
-    unsafe { INSTANCES[0].pet.pos }
+pub(crate) fn pet_config(hwnd: HWND) -> Option<PetConfig> {
+    unsafe { INSTANCES.iter().find(|inst| inst.hwnd == hwnd).map(|inst| inst.cfg.clone()) }
 }
 
-pub(crate) fn show_settings() {
-    crate::settings_win::show(current_config());
+pub(crate) fn auto_start() -> bool {
+    unsafe { APP_CONFIG.as_ref().is_some_and(|config| config.auto_start) }
 }
 
-pub(crate) fn update_config(new: DesklingConfig) {
-    unsafe {
-        if let Some(app) = APP_CONFIG.as_mut() {
-            app.auto_start = new.app.auto_start;
-        }
-        for (idx, pet_cfg) in new.pets.iter().enumerate() {
-            if let Some(inst) = INSTANCES.get_mut(idx) {
-                inst.cfg = pet_cfg.clone();
-                inst.display_sprite = scale_nearest(&inst.base_sprite, inst.cfg.scale);
-                inst.pet.size = (inst.display_sprite.width, inst.display_sprite.height);
-                let works = all_work_areas();
-                inst.pet.pos = resolve_start_pos(&inst.cfg, &works, inst.pet.size);
-                inst.pet.anim_strength = inst.cfg.anim_strength;
-            }
-        }
-        persist_config();
+pub(crate) fn set_auto_start(enabled: bool) -> Result<(), String> {
+    let mut config = current_config();
+    let previous = config.app.auto_start;
+    if previous == enabled {
+        return Ok(());
     }
+    crate::autostart::set_auto_start(enabled)?;
+
+    config.app.auto_start = enabled;
+    if let Err(error) = crate::config::save_config(&config) {
+        if let Err(rollback_error) = crate::autostart::set_auto_start(previous) {
+            // The registry change took effect even though the config file could not be saved.
+            unsafe { APP_CONFIG = Some(config.app) };
+            return Err(format!("{error}\n无法恢复原来的开机自启设置。{rollback_error}"));
+        }
+        return Err(error);
+    }
+    unsafe { APP_CONFIG = Some(config.app) };
+    Ok(())
+}
+
+pub(crate) fn update_pet(hwnd: HWND, change: PetChange) -> Result<PetConfig, String> {
+    let (index, position) = unsafe {
+        INSTANCES.iter().enumerate().find(|(_, inst)| inst.hwnd == hwnd)
+            .map(|(index, inst)| (index, inst.pet.pos))
+    }
+    .ok_or_else(|| "找不到要设置的桌宠。".to_string())?;
+
+    let mut config = current_config();
+    let previous = config.pets[index].clone();
+    let move_to_corner = matches!(change, PetChange::Corner(_));
+    change.apply(&mut config.pets[index], position);
+    let next = &config.pets[index];
+    if *next != previous {
+        crate::config::save_config(&config)?;
+    }
+
+    unsafe {
+        let inst = &mut INSTANCES[index];
+        let scale_changed = previous.scale != next.scale;
+        if scale_changed {
+            inst.display_sprite = scale_nearest(&inst.base_sprite, next.scale);
+            inst.pet.size = (inst.display_sprite.width, inst.display_sprite.height);
+        }
+        if move_to_corner || (scale_changed && next.pos.is_none()) {
+            inst.pet.pos = corner_anchor(next.corner, inst.work, inst.pet.size);
+        }
+        inst.pet.anim_strength = next.anim_strength;
+        inst.cfg = next.clone();
+    }
+    Ok(next.clone())
 }

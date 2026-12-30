@@ -1,0 +1,39 @@
+#include <windows.h>
+#include <commctrl.h>
+
+#pragma code_page(65001)
+
+101 DIALOGEX 0, 0, 248, 266
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST
+CAPTION "Deskling · 设置"
+FONT 9, "Microsoft YaHei UI", 400, 0, 1
+BEGIN
+    GROUPBOX "外观", -1, 8, 6, 232, 60
+    LTEXT "大小", -1, 18, 22, 52, 10
+    PUSHBUTTON "−", 110, 84, 18, 26, 14
+    CTEXT "", 111, 111, 22, 32, 10
+    PUSHBUTTON "+", 112, 144, 18, 26, 14
+    LTEXT "动画强度", -1, 18, 44, 56, 10
+    CONTROL "", 113, "msctls_trackbar32", WS_TABSTOP | TBS_NOTICKS, 80, 39, 118, 19
+    RTEXT "", 114, 200, 44, 28, 10
+
+    GROUPBOX "位置", -1, 8, 72, 232, 57
+    CONTROL "左上", 120, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 18, 87, 45, 12
+    CONTROL "右上", 121, "Button", BS_AUTORADIOBUTTON, 70, 87, 45, 12
+    CONTROL "左下", 122, "Button", BS_AUTORADIOBUTTON, 122, 87, 45, 12
+    CONTROL "右下", 123, "Button", BS_AUTORADIOBUTTON, 174, 87, 45, 12
+    PUSHBUTTON "记住当前位置", 124, 18, 106, 86, 14, WS_GROUP
+    AUTOCHECKBOX "松手时吸附到角落", 125, 122, 107, 106, 12
+
+    GROUPBOX "台词", -1, 8, 135, 232, 96
+    LISTBOX 130, 18, 149, 210, 53, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP
+    EDITTEXT 131, 18, 208, 80, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "添加", 1, 102, 208, 32, 14
+    PUSHBUTTON "删除", 132, 138, 208, 32, 14
+    PUSHBUTTON "恢复默认", 133, 174, 208, 54, 14
+
+    AUTOCHECKBOX "开机自启", 140, 10, 242, 60, 12
+    PUSHBUTTON "退出程序", 141, 128, 240, 52, 16
+    PUSHBUTTON "关闭", 2, 186, 240, 54, 16
+END

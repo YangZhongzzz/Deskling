@@ -72,7 +72,7 @@ fn default_true() -> bool {
     true
 }
 
-fn default_lines() -> Vec<String> {
+pub(crate) fn default_lines() -> Vec<String> {
     vec![
         "我在呢".to_string(),
         "♪".to_string(),
