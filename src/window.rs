@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT,
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -44,9 +44,7 @@ const ID_CYCLE_SIZE: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_SETTINGS: usize = 4;
 
-const WM_MOUSEHOVER: u32 = 0x02A1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
-const HOVER_DEFAULT: u32 = 0xFFFF_FFFF;
 
 struct App {
     cfg: Config,
@@ -298,6 +296,10 @@ unsafe extern "system" fn wndproc(
                     ));
                 }
             } else {
+                if !app.hovered {
+                    app.hovered = true;
+                    app.pet.on_hover_enter();
+                }
                 arm_track_mouse(hwnd);
             }
         }
@@ -332,13 +334,6 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_RBUTTONUP => show_menu(hwnd),
-        WM_MOUSEHOVER => {
-            let app = APP.as_mut().expect("app not initialized");
-            if !app.hovered && !app.dragging {
-                app.hovered = true;
-                app.pet.on_hover_enter();
-            }
-        }
         WM_MOUSELEAVE => {
             let app = APP.as_mut().expect("app not initialized");
             app.hovered = false;
@@ -476,9 +471,9 @@ unsafe fn work_area() -> Rect {
 unsafe fn arm_track_mouse(hwnd: HWND) {
     let mut tme = TRACKMOUSEEVENT {
         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: TME_LEAVE | TME_HOVER,
+        dwFlags: TME_LEAVE,
         hwndTrack: hwnd,
-        dwHoverTime: HOVER_DEFAULT,
+        dwHoverTime: 0,
     };
     let _ = TrackMouseEvent(&mut tme);
 }

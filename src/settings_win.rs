@@ -3,36 +3,42 @@
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, DeleteObject, EndPaint, GetTextExtentPoint32W, HDC, HFONT, HGDIOBJ,
-    InvalidateRect, SelectObject, SetBkMode, SetDIBitsToDevice, SetTextColor, TextOutW, BITMAPINFO,
-    BITMAPINFOHEADER, DIB_RGB_COLORS, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, CreateFontW, CreateRoundRectRgn, DeleteObject, EndPaint, GetTextExtentPoint32W,
+    HDC, HFONT, HGDIOBJ, InvalidateRect, SelectObject, SetBkMode, SetDIBitsToDevice, SetTextColor,
+    SetWindowRgn, TextOutW, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect, GetWindowTextW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow,
-    CS_HREDRAW, CS_VREDRAW, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WINDOW_STYLE, WNDCLASSW, WS_BORDER, WS_CHILD,
-    WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetSystemMetrics, GetWindowRect,
+    GetWindowTextW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowPos,
+    SetWindowTextW, ShowWindow, CS_HREDRAW, CS_VREDRAW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOSIZE,
+    SWP_NOZORDER, SW_SHOW, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    WINDOW_STYLE, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::config::{Config, Corner};
 use crate::geom::Rect;
 
-const PANEL_W: i32 = 360;
-const PANEL_H: i32 = 540;
+const PANEL_W: i32 = 380;
+const PANEL_H: i32 = 560;
 
-const BG: u32 = 0xFF_F4_FA_FF;
-const BORDER: u32 = 0xFF_9E_C2_E4;
-const BUTTON: u32 = 0xFF_E4_F1_FC;
-const BUTTON_ACTIVE: u32 = 0xFF_B8_D8_F4;
-const BUTTON_EDGE: u32 = 0xFF_7F_A8_D0;
-const TEXT_RGB: u32 = 0x0033_3A_44;
-const TEXT_ON_BUTTON_RGB: u32 = 0x002B_4A_6B;
+const BG: u32 = 0xFF_F8_FB_FF;
+const TITLE_BG: u32 = 0xFF_E2_EF_FB;
+const BORDER: u32 = 0xFF_C7_DC_F0;
+const SEP: u32 = 0xFF_E3_EF_FA;
+const BUTTON: u32 = 0xFF_FF_FF_FF;
+const BUTTON_EDGE: u32 = 0xFF_B9_D3_EC;
+const BUTTON_ACTIVE: u32 = 0xFF_D3_E8_FA;
+const BUTTON_ACTIVE_EDGE: u32 = 0xFF_7F_B0_DD;
+const TOGGLE_OFF: u32 = 0xFF_DC_E5_EF;
+const TOGGLE_ON: u32 = 0xFF_9B_C9_F2;
+const TEXT_RGB: u32 = 0x0046_58_67;
+const TEXT_DIM_RGB: u32 = 0x007A_8A_99;
+const TEXT_ON_BUTTON_RGB: u32 = 0x003E_5A_78;
 const ES_AUTOHSCROLL: WINDOW_STYLE = WINDOW_STYLE(0x0080);
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
@@ -81,24 +87,24 @@ struct Layout {
 
 fn layout() -> Layout {
     Layout {
-        close: rect(PANEL_W - 28, 0, 28, 28),
-        minus: rect(12, 50, 48, 28),
-        plus: rect(70, 50, 48, 28),
-        slider: rect(12, 100, 200, 18),
-        autostart: rect(220, 140, 64, 24),
+        close: rect(PANEL_W - 34, 0, 34, 34),
+        minus: rect(16, 76, 64, 32),
+        plus: rect(96, 76, 64, 32),
+        slider: rect(16, 164, 240, 20),
+        autostart: rect(276, 208, 72, 28),
         corners: [
-            rect(12, 206, 74, 28),
-            rect(94, 206, 74, 28),
-            rect(176, 206, 74, 28),
-            rect(258, 206, 74, 28),
+            rect(16, 292, 80, 32),
+            rect(106, 292, 80, 32),
+            rect(196, 292, 80, 32),
+            rect(286, 292, 80, 32),
         ],
-        remember: rect(12, 244, 140, 28),
-        snap: rect(160, 244, 140, 28),
-        add: rect(260, 308, 88, 26),
-        remove: rect(260, 340, 88, 26),
-        reset: rect(260, 372, 88, 26),
-        exit: rect(12, PANEL_H - 36, 150, 28),
-        close_panel: rect(170, PANEL_H - 36, 150, 28),
+        remember: rect(16, 336, 160, 32),
+        snap: rect(286, 336, 72, 28),
+        add: rect(268, 420, 96, 30),
+        remove: rect(268, 462, 96, 30),
+        reset: rect(268, 500, 96, 30),
+        exit: rect(16, 516, 160, 32),
+        close_panel: rect(196, 516, 160, 32),
     }
 }
 
@@ -113,28 +119,27 @@ fn fill_rect(buf: &mut [u32], r: Rect, color: u32) {
 }
 
 fn draw_button(buf: &mut [u32], r: Rect, active: bool) {
-    fill_rect(buf, r, BUTTON_EDGE);
-    fill_rect(
-        buf,
-        rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4),
-        if active { BUTTON_ACTIVE } else { BUTTON },
-    );
+    let edge = if active { BUTTON_ACTIVE_EDGE } else { BUTTON_EDGE };
+    let fill = if active { BUTTON_ACTIVE } else { BUTTON };
+    fill_rect(buf, r, edge);
+    fill_rect(buf, rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2), fill);
 }
 
 fn draw_toggle(buf: &mut [u32], r: Rect, on: bool) {
     fill_rect(buf, r, BUTTON_EDGE);
     fill_rect(
         buf,
-        rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4),
-        if on { BUTTON_ACTIVE } else { BUTTON },
+        rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2),
+        if on { TOGGLE_ON } else { TOGGLE_OFF },
     );
-    let knob_w = r.w / 2;
+    let knob_w = r.h - 6;
     let knob = if on {
-        rect(r.x + r.w - knob_w, r.y, knob_w, r.h)
+        rect(r.x + r.w - 3 - knob_w, r.y + 3, knob_w, knob_w)
     } else {
-        rect(r.x, r.y, knob_w, r.h)
+        rect(r.x + 3, r.y + 3, knob_w, knob_w)
     };
-    fill_rect(buf, knob, BUTTON_ACTIVE);
+    fill_rect(buf, knob, BUTTON_EDGE);
+    fill_rect(buf, rect(knob.x + 1, knob.y + 1, knob.w - 2, knob.h - 2), BUTTON);
 }
 
 fn render_panel() -> Vec<u32> {
@@ -142,10 +147,13 @@ fn render_panel() -> Vec<u32> {
     let lay = layout();
     let cfg = &unsafe { SETTINGS.as_ref().expect("settings not initialized") }.cfg;
 
-    fill_rect(&mut buf, rect(0, 0, PANEL_W, 2), BORDER);
-    fill_rect(&mut buf, rect(0, PANEL_H - 2, PANEL_W, 2), BORDER);
-    fill_rect(&mut buf, rect(0, 0, 2, PANEL_H), BORDER);
-    fill_rect(&mut buf, rect(PANEL_W - 2, 0, 2, PANEL_H), BORDER);
+    fill_rect(&mut buf, rect(0, 0, PANEL_W, 34), TITLE_BG);
+    fill_rect(&mut buf, rect(0, 34, PANEL_W, 1), BORDER);
+
+    fill_rect(&mut buf, rect(16, 122, PANEL_W - 32, 1), SEP);
+    fill_rect(&mut buf, rect(16, 196, PANEL_W - 32, 1), SEP);
+    fill_rect(&mut buf, rect(16, 250, PANEL_W - 32, 1), SEP);
+    fill_rect(&mut buf, rect(16, 380, PANEL_W - 32, 1), SEP);
 
     draw_button(&mut buf, lay.minus, false);
     draw_button(&mut buf, lay.plus, false);
@@ -155,10 +163,10 @@ fn render_panel() -> Vec<u32> {
     fill_rect(&mut buf, lay.slider, BUTTON_EDGE);
     fill_rect(
         &mut buf,
-        rect(lay.slider.x + 2, lay.slider.y + 2, lay.slider.w - 4, lay.slider.h - 4),
+        rect(lay.slider.x + 1, lay.slider.y + 1, lay.slider.w - 2, lay.slider.h - 2),
         BUTTON,
     );
-    fill_rect(&mut buf, rect(handle_x, lay.slider.y, 12, lay.slider.h), BUTTON_ACTIVE);
+    fill_rect(&mut buf, rect(handle_x, lay.slider.y, 12, lay.slider.h), BUTTON_ACTIVE_EDGE);
 
     draw_toggle(&mut buf, lay.autostart, cfg.auto_start);
 
@@ -313,7 +321,7 @@ unsafe extern "system" fn settings_wndproc(
                 state.slider_drag = true;
                 let _ = SetCapture(hwnd);
                 slider_update(hwnd, x);
-            } else if y < 28 && !hit(x, y, lay.close) {
+            } else if y < 34 && !hit(x, y, lay.close) {
                 state.dragging_window = true;
                 let mut cursor = POINT::default();
                 if GetCursorPos(&mut cursor).is_ok() {
@@ -408,26 +416,32 @@ unsafe fn paint(_hwnd: HWND, hdc: HDC) {
     let _ = SelectObject(hdc, HGDIOBJ(state.text_font.0));
     let _ = SetBkMode(hdc, TRANSPARENT);
 
-    out_text(hdc, 12, 6, "晴歌 · 设置", TEXT_RGB);
-    out_text(hdc, 10, 28, "大小", TEXT_RGB);
-    out_text(hdc, 132, 56, &format!("{}x", cfg.scale), TEXT_RGB);
-    out_text(hdc, 10, 78, "动画强度", TEXT_RGB);
-    out_text(hdc, 220, 100, &format!("{:.1}", cfg.anim_strength), TEXT_RGB);
-    out_text(hdc, 10, 146, "开机自启", TEXT_RGB);
+    out_text(hdc, 16, 8, "晴歌 · 设置", TEXT_RGB);
+    out_text_centered(hdc, lay.close, "×", TEXT_DIM_RGB);
+
+    out_text(hdc, 16, 48, "大小", TEXT_RGB);
+    out_text_centered(hdc, lay.minus, "−", TEXT_ON_BUTTON_RGB);
+    out_text_centered(hdc, lay.plus, "＋", TEXT_ON_BUTTON_RGB);
+    out_text(hdc, 176, 84, &format!("{}x", cfg.scale), TEXT_DIM_RGB);
+
+    out_text(hdc, 16, 136, "动画强度", TEXT_RGB);
+    out_text(hdc, 266, 160, &format!("{:.1}", cfg.anim_strength), TEXT_DIM_RGB);
+
+    out_text(hdc, 16, 210, "开机自启", TEXT_RGB);
     out_text_centered(
         hdc,
         lay.autostart,
         if cfg.auto_start { "开" } else { "关" },
         TEXT_ON_BUTTON_RGB,
     );
-    out_text(hdc, 10, 186, "位置", TEXT_RGB);
 
+    out_text(hdc, 16, 264, "位置", TEXT_RGB);
     let corner_labels = ["右下", "左下", "右上", "左上"];
     for i in 0..4 {
         out_text_centered(hdc, lay.corners[i], corner_labels[i], TEXT_ON_BUTTON_RGB);
     }
     out_text_centered(hdc, lay.remember, "记住当前位置", TEXT_ON_BUTTON_RGB);
-    out_text(hdc, 160, 226, "松手吸回", TEXT_RGB);
+    out_text(hdc, 192, 342, "松手吸回", TEXT_RGB);
     out_text_centered(
         hdc,
         lay.snap,
@@ -435,15 +449,15 @@ unsafe fn paint(_hwnd: HWND, hdc: HDC) {
         TEXT_ON_BUTTON_RGB,
     );
 
-    out_text(hdc, 10, 286, "台词", TEXT_RGB);
-    for (i, line) in cfg.lines.iter().take(3).enumerate() {
+    out_text(hdc, 16, 394, "台词", TEXT_RGB);
+    for (i, line) in cfg.lines.iter().take(2).enumerate() {
         let label = if line.chars().count() > 16 {
             let cut: String = line.chars().take(16).collect();
             format!("{cut}…")
         } else {
             line.clone()
         };
-        out_text(hdc, 14, 342 + (i as i32) * 20, &label, TEXT_RGB);
+        out_text(hdc, 18, 464 + (i as i32) * 20, &label, TEXT_RGB);
     }
 
     out_text_centered(hdc, lay.add, "添加", TEXT_ON_BUTTON_RGB);
@@ -451,7 +465,6 @@ unsafe fn paint(_hwnd: HWND, hdc: HDC) {
     out_text_centered(hdc, lay.reset, "恢复默认", TEXT_ON_BUTTON_RGB);
     out_text_centered(hdc, lay.exit, "退出程序", TEXT_ON_BUTTON_RGB);
     out_text_centered(hdc, lay.close_panel, "关闭面板", TEXT_ON_BUTTON_RGB);
-    out_text_centered(hdc, lay.close, "X", TEXT_RGB);
 }
 
 pub fn show(cfg: Config) {
@@ -480,13 +493,18 @@ pub fn show(cfg: Config) {
         };
         let _ = RegisterClassW(&wc);
 
+        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let screen_h = GetSystemMetrics(SM_CYSCREEN);
+        let x = (screen_w - PANEL_W) / 2;
+        let y = (screen_h - PANEL_H) / 2;
+
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST,
             PCWSTR(class_name.as_ptr()),
             w!("晴歌 · 设置"),
             WS_POPUP,
-            100,
-            100,
+            x,
+            y,
             PANEL_W,
             PANEL_H,
             None,
@@ -496,15 +514,18 @@ pub fn show(cfg: Config) {
         )
         .expect("CreateWindowExW failed");
 
+        let region = CreateRoundRectRgn(0, 0, PANEL_W + 1, PANEL_H + 1, 18, 18);
+        let _ = SetWindowRgn(hwnd, region, BOOL(1));
+
         let edit = CreateWindowExW(
             Default::default(),
             w!("EDIT"),
             PCWSTR::null(),
             WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-            12,
-            308,
+            16,
+            420,
             240,
-            26,
+            30,
             hwnd,
             None,
             instance,

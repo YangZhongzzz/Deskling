@@ -1,6 +1,6 @@
 pub const HOVER_PAD: u32 = 6;
-pub const GLOW_COLOR: (u8, u8, u8) = (216, 238, 252);
-pub const OUTLINE_COLOR: (u8, u8, u8) = (191, 224, 249);
+pub const GLOW_COLOR: (u8, u8, u8) = (190, 222, 250);
+pub const OUTLINE_COLOR: (u8, u8, u8) = (104, 165, 225);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlowLayer {
@@ -32,7 +32,7 @@ pub fn build_glow_layer(base: &crate::sprite::Sprite) -> GlowLayer {
     let h_i = h as i32;
     // Draw far rings first so the closer (inner) rings overwrite them.
     for d in (1..=HOVER_PAD).rev() {
-        let (color, alpha) = if d == 1 {
+        let (color, alpha) = if d <= 2 {
             (OUTLINE_COLOR, 255u8)
         } else {
             let a = (255 * (HOVER_PAD + 1 - d) / (HOVER_PAD - 1)) as u8;
