@@ -39,18 +39,19 @@ fn main() {
         let args: Vec<String> = std::env::args().collect();
         if args.get(1).map(String::as_str) == Some("--selfcheck") {
             let font = bubble::load_font();
-            let display = sprite::scale_nearest(&base, cfg.scale);
+            let pet_cfg = config::active_pet(&cfg);
+            let display = sprite::scale_nearest(&base, pet_cfg.scale);
             println!(
                 "sprite: {}x{} (scale {})",
-                display.width, display.height, cfg.scale
+                display.width, display.height, pet_cfg.scale
             );
-            for line in &cfg.lines {
-                let b = bubble::render_bubble(line, &font, cfg.scale);
+            for line in &pet_cfg.lines {
+                let b = bubble::render_bubble(line, &font, pet_cfg.scale);
                 println!("bubble {:?}: {}x{}", line, b.width, b.height);
             }
             std::process::exit(0);
         }
-        eprintln!("qingge-pet targets Windows; run with --selfcheck to verify assets.");
+        eprintln!("deskling targets Windows; run with --selfcheck to verify assets.");
         std::process::exit(2);
     }
 }

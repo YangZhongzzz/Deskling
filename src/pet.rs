@@ -1,5 +1,5 @@
 use crate::anim::Rng;
-use crate::config::{Config, Corner};
+use crate::config::{Corner, PetConfig};
 use crate::geom::Rect;
 use crate::vendor::squash::SquashSpring;
 
@@ -67,7 +67,7 @@ pub fn release_pos(
     }
 }
 
-pub fn resolve_start_pos(cfg: &Config, works: &[Rect], size: (u32, u32)) -> (i32, i32) {
+pub fn resolve_start_pos(cfg: &PetConfig, works: &[Rect], size: (u32, u32)) -> (i32, i32) {
     if works.is_empty() {
         return cfg.pos.unwrap_or((0, 0));
     }
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn resolve_start_pos_prefers_fixed_when_visible() {
         let works = [work()];
-        let mut c = crate::config::default_config();
+        let mut c = crate::config::default_pet_config();
         c.corner = Corner::BottomRight;
         c.pos = Some((100, 80));
         assert_eq!(resolve_start_pos(&c, &works, (256, 256)), (100, 80));
