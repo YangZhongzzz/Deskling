@@ -69,6 +69,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskling"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "image",
+ "serde",
+ "toml 0.8.23",
+ "windows",
+ "winresource",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -229,18 +241,6 @@ name = "pxfm"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "740e594f0899d249fa3a476bb2bdb6e1854ab64aa7729113a19b16db138a0a1c"
-
-[[package]]
-name = "qingge-pet"
-version = "0.1.0"
-dependencies = [
- "fontdue",
- "image",
- "serde",
- "toml 0.8.23",
- "windows",
- "winresource",
-]
 
 [[package]]
 name = "quote"

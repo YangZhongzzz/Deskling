@@ -1,5 +1,5 @@
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub const RUN_VALUE: &str = "qingge-pet";
+pub const RUN_VALUE: &str = "Deskling";
 
 pub fn run_value_from_path(path: &str) -> String {
     format!("\"{}\"", path.replace('"', "\"\""))
