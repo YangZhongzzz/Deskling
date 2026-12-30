@@ -1,5 +1,5 @@
 use crate::anim::Rng;
-use crate::config::Corner;
+use crate::config::{Config, Corner};
 use crate::geom::Rect;
 use crate::vendor::squash::SquashSpring;
 
@@ -51,6 +51,34 @@ pub fn snap_target(pos: (i32, i32), work: Rect) -> (i32, i32) {
     work.nearest_corner(pos.0, pos.1)
 }
 
+pub fn release_pos(
+    pos: (i32, i32),
+    size: (u32, u32),
+    work: Rect,
+    snap: bool,
+    fixed: bool,
+) -> (i32, i32) {
+    if fixed || !snap {
+        pos
+    } else {
+        let target = snap_target(pos, work);
+        let corner = corner_from_point(target, work);
+        corner_anchor(corner, work, size)
+    }
+}
+
+pub fn resolve_start_pos(cfg: &Config, works: &[Rect], size: (u32, u32)) -> (i32, i32) {
+    if works.is_empty() {
+        return cfg.pos.unwrap_or((0, 0));
+    }
+    if let Some(p) = cfg.pos {
+        if crate::geom::point_in_rects(p, works) {
+            return p;
+        }
+    }
+    corner_anchor(cfg.corner, works[0], size)
+}
+
 fn corner_from_point(p: (i32, i32), work: Rect) -> Corner {
     [
         Corner::TopLeft,
@@ -76,6 +104,10 @@ pub fn new_pet(corner: Corner, work: Rect, size: (u32, u32)) -> Pet {
 }
 
 impl Pet {
+    pub fn on_hover_enter(&mut self) {
+        self.spring.trigger_hop();
+    }
+
     pub fn on_click(&mut self, rng: &mut Rng, lines: &[String]) {
         let line = if lines.is_empty() {
             DEFAULT_LINES[(rng.next_u32() as usize) % DEFAULT_LINES.len()].to_string()
@@ -203,5 +235,48 @@ mod tests {
             assert!(out.scales.1 <= 1.0001, "scale_y {} at t {t}", out.scales.1);
             t += 0.016;
         }
+    }
+
+    #[test]
+    fn hover_enter_stretches_without_state_change() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        p.state = State::Clicked;
+        p.bubble_line = Some("好呀".into());
+        p.on_hover_enter();
+        assert_eq!(p.state, State::Clicked);
+        assert_eq!(p.bubble_line.as_deref(), Some("好呀"));
+        assert_eq!(p.spring.scale_x, 0.88);
+        assert_eq!(p.spring.scale_y, 1.14);
+    }
+
+    #[test]
+    fn release_pos_fixed_or_snap() {
+        let w = work();
+        let size = (256u32, 256u32);
+        assert_eq!(release_pos((500, 400), size, w, true, true), (500, 400));
+        assert_eq!(
+            release_pos((500, 400), size, w, true, false),
+            corner_anchor(Corner::TopLeft, w, size)
+        );
+        assert_eq!(release_pos((500, 400), size, w, false, false), (500, 400));
+    }
+
+    #[test]
+    fn resolve_start_pos_prefers_fixed_when_visible() {
+        let works = [work()];
+        let mut c = crate::config::default_config();
+        c.corner = Corner::BottomRight;
+        c.pos = Some((100, 80));
+        assert_eq!(resolve_start_pos(&c, &works, (256, 256)), (100, 80));
+        c.pos = Some((9999, 9999));
+        assert_eq!(
+            resolve_start_pos(&c, &works, (256, 256)),
+            corner_anchor(Corner::BottomRight, work(), (256, 256))
+        );
+        c.pos = None;
+        assert_eq!(
+            resolve_start_pos(&c, &works, (256, 256)),
+            corner_anchor(Corner::BottomRight, work(), (256, 256))
+        );
     }
 }
