@@ -1,10 +1,10 @@
-# 晴歌桌宠（qingge-pet）
+# Deskling
 
-一只住在 Windows 桌面角落的像素风桌宠，形象为「知更鸟·晴歌」。安静待机、偶尔轻轻动一下；点击会弹跳并冒出一句台词；可以拖到任意位置。
+一只住在 Windows 桌面角落的像素风桌宠。当前内置形象为「知更鸟·晴歌」，安静待机、偶尔轻轻动一下；点击会弹跳并冒出一句台词；可以拖到任意位置。产品正朝着维护多只桌宠的方向演进。
 
 ## 运行
 
-下载 `qingge-pet.exe`，双击运行。桌面上会出现晴歌，默认停在屏幕右下角（避开任务栏）。
+下载 `deskling.exe`，双击运行。桌面上会出现晴歌，默认停在屏幕右下角（避开任务栏）。
 
 - 左键点击：弹跳 + 说话气泡。
 - 左键按住拖动：把它拖到任意位置，松手后自动吸附回最近的角落。
@@ -14,9 +14,16 @@
 
 ## 配置
 
-首次运行后，配置文件位于 `%APPDATA%\qingge-pet\config.toml`，可修改：
+首次运行后，配置文件位于 `%APPDATA%\Deskling\config.toml`，可修改：
 
 ```toml
+[app]
+auto_start = false # 是否开机自启
+
+[[pets]]
+id = "qingge"
+name = "晴歌"
+sprite = "qingge"
 scale = 2          # 1..4 的整数倍缩放
 corner = "bottom_right"
 lines = ["我在呢", "♪", "怎么了？", "歇一歇吧"]
@@ -24,7 +31,6 @@ anim_strength = 1.0
 snap_to_corner = true
 hide_on_fullscreen = true
 pos = [100, 200]   # 可选：固定位置（屏幕坐标）；删除该行则按 corner 停靠角落
-auto_start = false # 是否开机自启
 ```
 
 修改后重启程序生效。也可以右键宠物 →「设置」，在像素风设置页里图形化调整大小、台词、动画强度、位置（四角或「记住当前位置」）、开机自启等，改动即时保存。
@@ -39,7 +45,7 @@ sudo apt-get install -y gcc-mingw-w64-x86-64
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-产物在 `target/x86_64-pc-windows-gnu/release/qingge-pet.exe`。
+产物在 `target/x86_64-pc-windows-gnu/release/deskling.exe`。
 
 逻辑自检（无需 Windows）：
 
