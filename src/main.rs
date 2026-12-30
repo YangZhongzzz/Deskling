@@ -13,6 +13,8 @@ mod settings;
 mod sprite;
 mod vendor;
 #[cfg(windows)]
+mod settings_win;
+#[cfg(windows)]
 mod window;
 
 use sprite::{build_sprite, MAX_COLORS, SPRITE_GRID};

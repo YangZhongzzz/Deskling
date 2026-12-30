@@ -127,6 +127,7 @@ impl Pet {
         self.bubble_elapsed = 0.0;
     }
 
+    #[allow(dead_code)]
     pub fn on_release(&mut self, work: Rect, snap: bool) {
         if snap {
             let target = snap_target(self.pos, work);

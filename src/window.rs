@@ -7,14 +7,17 @@ use std::time::Instant;
 use fontdue::Font;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    BOOL, COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, AC_SRC_ALPHA, DIB_RGB_COLORS, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
+    GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+    AC_SRC_ALPHA, DIB_RGB_COLORS, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer,
@@ -32,18 +35,26 @@ use crate::config::Config;
 use crate::frame::{compose_frame, Frame};
 use crate::fullscreen::is_covering_fullscreen;
 use crate::geom::Rect;
-use crate::pet::{corner_anchor, is_click, new_pet, Pet, State};
+use crate::hover::{build_glow_layer, scale_glow, GlowLayer, HOVER_PAD};
+use crate::pet::{corner_anchor, is_click, new_pet, release_pos, resolve_start_pos, Pet, State};
 use crate::sprite::{scale_nearest, Sprite};
 
 const ID_CYCLE_CORNER: usize = 1;
 const ID_CYCLE_SIZE: usize = 2;
 const ID_QUIT: usize = 3;
+const ID_SETTINGS: usize = 4;
+
+const WM_MOUSEHOVER: u32 = 0x02A1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const HOVER_DEFAULT: u32 = 0xFFFF_FFFF;
 
 struct App {
     cfg: Config,
     font: Font,
     base_sprite: Sprite,
     display_sprite: Sprite,
+    base_glow: GlowLayer,
+    display_glow: GlowLayer,
     pet: Pet,
     rng: Rng,
     work: Rect,
@@ -55,6 +66,7 @@ struct App {
     idle_timer: f32,
     idle_interval: f32,
     hidden: bool,
+    hovered: bool,
 }
 
 static mut APP: Option<App> = None;
@@ -83,17 +95,25 @@ unsafe fn render(hwnd: HWND) {
         .bubble
         .as_deref()
         .map(|line| bubble::render_bubble(line, &app.font, app.cfg.scale));
+    let pad = HOVER_PAD * app.cfg.scale;
+    let glow = if app.hovered {
+        Some(&app.display_glow)
+    } else {
+        None
+    };
     let frame = compose_frame(
         &app.display_sprite,
         bubble.as_ref(),
+        glow,
+        pad,
         params.scales.0,
         params.scales.1,
     );
 
     let (pet_x, pet_y) = app.pet.pos;
     let bubble_h = bubble.as_ref().map(|b| b.height).unwrap_or(0);
-    let win_x = pet_x - ((frame.width - app.display_sprite.width) / 2) as i32;
-    let win_y = pet_y - bubble_h as i32;
+    let win_x = pet_x - pad as i32;
+    let win_y = pet_y - bubble_h as i32 - pad as i32;
 
     let should_hide = if app.cfg.hide_on_fullscreen {
         let mon = Rect {
@@ -202,6 +222,7 @@ unsafe fn show_menu(hwnd: HWND) {
     let labels = [
         (ID_CYCLE_CORNER, "切换角落"),
         (ID_CYCLE_SIZE, "切换大小"),
+        (ID_SETTINGS, "设置"),
         (ID_QUIT, "退出"),
     ];
     for (id, label) in labels {
@@ -226,6 +247,7 @@ unsafe fn show_menu(hwnd: HWND) {
 unsafe fn cycle_corner() {
     let app = APP.as_mut().expect("app not initialized");
     app.cfg.corner = app.cfg.corner.next();
+    app.cfg.pos = None;
     app.pet.pos = corner_anchor(
         app.cfg.corner,
         app.work,
@@ -238,6 +260,7 @@ unsafe fn cycle_size() {
     let app = APP.as_mut().expect("app not initialized");
     app.cfg.scale = app.cfg.scale % 4 + 1;
     app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
+    app.display_glow = scale_glow(&app.base_glow, app.cfg.scale);
     app.pet.size = (app.display_sprite.width, app.display_sprite.height);
     app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
     let _ = crate::config::save_config(&app.cfg);
@@ -271,6 +294,8 @@ unsafe extern "system" fn wndproc(
                         cursor.y - app.drag_offset.1,
                     ));
                 }
+            } else {
+                arm_track_mouse(hwnd);
             }
         }
         WM_LBUTTONUP => {
@@ -286,17 +311,41 @@ unsafe extern "system" fn wndproc(
                     let lines = app.cfg.lines.clone();
                     app.pet.on_click(&mut app.rng, &lines);
                 } else {
-                    app.pet.on_release(app.work, app.cfg.snap_to_corner);
+                    let fixed = app.cfg.pos.is_some();
+                    let new_pos = release_pos(
+                        app.pet.pos,
+                        app.pet.size,
+                        app.work,
+                        app.cfg.snap_to_corner,
+                        fixed,
+                    );
+                    app.pet.pos = new_pos;
+                    if fixed {
+                        app.cfg.pos = Some(new_pos);
+                        let _ = crate::config::save_config(&app.cfg);
+                    }
                     app.pet.spring.trigger_land();
                 }
             }
         }
         WM_RBUTTONUP => show_menu(hwnd),
+        WM_MOUSEHOVER => {
+            let app = APP.as_mut().expect("app not initialized");
+            if !app.hovered && !app.dragging {
+                app.hovered = true;
+                app.pet.on_hover_enter();
+            }
+        }
+        WM_MOUSELEAVE => {
+            let app = APP.as_mut().expect("app not initialized");
+            app.hovered = false;
+        }
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as usize;
             match id {
                 ID_CYCLE_CORNER => cycle_corner(),
                 ID_CYCLE_SIZE => cycle_size(),
+                ID_SETTINGS => show_settings(),
                 ID_QUIT => {
                     let _ = KillTimer(hwnd, 1);
                     PostQuitMessage(0);
@@ -333,13 +382,14 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
         let _ = RegisterClassW(&wc);
 
         let display_sprite = scale_nearest(&base_sprite, cfg.scale);
+        let base_glow = build_glow_layer(&base_sprite);
+        let display_glow = scale_glow(&base_glow, cfg.scale);
         let work = work_area();
-        let mut pet = new_pet(
-            cfg.corner,
-            work,
-            (display_sprite.width, display_sprite.height),
-        );
+        let works = all_work_areas();
+        let mut pet = new_pet(cfg.corner, work, (display_sprite.width, display_sprite.height));
+        pet.pos = resolve_start_pos(&cfg, &works, pet.size);
         pet.anim_strength = cfg.anim_strength;
+        let pad = HOVER_PAD * cfg.scale;
 
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -348,8 +398,8 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
             WS_POPUP,
             0,
             0,
-            display_sprite.width as i32,
-            display_sprite.height as i32,
+            (display_sprite.width + 2 * pad) as i32,
+            (display_sprite.height + 2 * pad) as i32,
             None,
             None,
             instance,
@@ -365,6 +415,8 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
             font,
             base_sprite,
             display_sprite,
+            base_glow,
+            display_glow,
             pet,
             rng,
             work,
@@ -376,10 +428,12 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
             idle_timer: 0.0,
             idle_interval,
             hidden: false,
+            hovered: false,
         });
 
         let _ = SetTimer(hwnd, 1, 16, None);
         let _ = ShowWindow(hwnd, SW_SHOWNA);
+        arm_track_mouse(hwnd);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -413,5 +467,94 @@ unsafe fn work_area() -> Rect {
             w: GetSystemMetrics(SM_CXSCREEN),
             h: GetSystemMetrics(SM_CYSCREEN),
         }
+    }
+}
+
+unsafe fn arm_track_mouse(hwnd: HWND) {
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE | TME_HOVER,
+        hwndTrack: hwnd,
+        dwHoverTime: HOVER_DEFAULT,
+    };
+    let _ = TrackMouseEvent(&mut tme);
+}
+
+struct MonitorCollect {
+    primary: Option<Rect>,
+    others: Vec<Rect>,
+}
+
+unsafe fn all_work_areas() -> Vec<Rect> {
+    unsafe extern "system" fn enum_proc(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let collect = &mut *(data.0 as *mut MonitorCollect);
+        let mut info = MONITORINFO::default();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(hmon, &mut info).as_bool() {
+            let r = Rect {
+                x: info.rcWork.left,
+                y: info.rcWork.top,
+                w: info.rcWork.right - info.rcWork.left,
+                h: info.rcWork.bottom - info.rcWork.top,
+            };
+            if info.dwFlags & 1 != 0 {
+                collect.primary = Some(r);
+            } else {
+                collect.others.push(r);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut collect = MonitorCollect {
+        primary: None,
+        others: Vec::new(),
+    };
+    let _ = EnumDisplayMonitors(
+        None,
+        None,
+        Some(enum_proc),
+        LPARAM(&mut collect as *mut MonitorCollect as isize),
+    );
+    let mut out = Vec::with_capacity(collect.others.len() + 1);
+    if let Some(p) = collect.primary {
+        out.push(p);
+    }
+    out.extend(collect.others);
+    if out.is_empty() {
+        vec![work_area()]
+    } else {
+        out
+    }
+}
+
+pub(crate) fn current_config() -> Config {
+    unsafe { APP.as_ref().expect("app not initialized").cfg.clone() }
+}
+
+pub(crate) fn pet_position() -> (i32, i32) {
+    unsafe { APP.as_ref().expect("app not initialized").pet.pos }
+}
+
+pub(crate) fn show_settings() {
+    crate::settings_win::show(current_config());
+}
+
+pub(crate) fn update_config(new: Config) {
+    unsafe {
+        let app = APP.as_mut().expect("app not initialized");
+        app.cfg = new;
+        app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
+        app.display_glow = scale_glow(&app.base_glow, app.cfg.scale);
+        app.pet.size = (app.display_sprite.width, app.display_sprite.height);
+        let works = all_work_areas();
+        app.pet.pos = resolve_start_pos(&app.cfg, &works, app.pet.size);
+        app.pet.anim_strength = app.cfg.anim_strength;
+        let _ = crate::config::save_config(&app.cfg);
     }
 }
