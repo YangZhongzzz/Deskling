@@ -12,6 +12,14 @@ pub struct Frame {
     pub pixels: Vec<u32>,
 }
 
+pub fn sprite_x_offset(frame_width: u32, sprite_width: u32) -> u32 {
+    frame_width.saturating_sub(sprite_width) / 2
+}
+
+pub fn sprite_y_offset(bubble_h: u32, pad: u32) -> u32 {
+    bubble_h + pad
+}
+
 pub fn compose_frame(
     sprite: &Sprite,
     bubble: Option<&Bubble>,
@@ -50,8 +58,8 @@ pub fn compose_frame(
         }
     }
 
-    let ox = (width - sprite.width) / 2;
-    let oy = bubble_h + pad;
+    let ox = sprite_x_offset(width, sprite.width);
+    let oy = sprite_y_offset(bubble_h, pad);
     for y in 0..sprite.height {
         for x in 0..sprite.width {
             let src = squashed[(y * sprite.width + x) as usize];
@@ -152,5 +160,12 @@ mod tests {
         };
         let f = compose_frame(&s, None, None, 0, 0.0, 100.0);
         assert_eq!((f.width, f.height), (8, 8));
+    }
+
+    #[test]
+    fn offsets_center_sprite_within_frame() {
+        assert_eq!(sprite_x_offset(12, 8), 2);
+        assert_eq!(sprite_x_offset(8, 8), 0);
+        assert_eq!(sprite_y_offset(4, 2), 6);
     }
 }

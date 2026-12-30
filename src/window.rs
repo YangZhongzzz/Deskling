@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::anim::{next_idle_interval, Rng};
 use crate::bubble;
 use crate::config::Config;
-use crate::frame::{compose_frame, Frame};
+use crate::frame::{compose_frame, sprite_x_offset, sprite_y_offset, Frame};
 use crate::fullscreen::is_covering_fullscreen;
 use crate::geom::Rect;
 use crate::hover::{build_glow_layer, scale_glow, GlowLayer, HOVER_PAD};
@@ -112,8 +112,8 @@ unsafe fn render(hwnd: HWND) {
 
     let (pet_x, pet_y) = app.pet.pos;
     let bubble_h = bubble.as_ref().map(|b| b.height).unwrap_or(0);
-    let win_x = pet_x - pad as i32;
-    let win_y = pet_y - bubble_h as i32 - pad as i32;
+    let win_x = pet_x - sprite_x_offset(frame.width, app.display_sprite.width) as i32;
+    let win_y = pet_y - sprite_y_offset(bubble_h, pad) as i32;
 
     let should_hide = if app.cfg.hide_on_fullscreen {
         let mon = Rect {
@@ -262,7 +262,9 @@ unsafe fn cycle_size() {
     app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
     app.display_glow = scale_glow(&app.base_glow, app.cfg.scale);
     app.pet.size = (app.display_sprite.width, app.display_sprite.height);
-    app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
+    if app.cfg.pos.is_none() {
+        app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
+    }
     let _ = crate::config::save_config(&app.cfg);
 }
 
@@ -281,6 +283,7 @@ unsafe extern "system" fn wndproc(
                 app.press_pos = (cursor.x, cursor.y);
                 app.drag_offset = (cursor.x - app.pet.pos.0, cursor.y - app.pet.pos.1);
                 app.dragging = true;
+                app.hovered = false;
             }
             let _ = SetCapture(hwnd);
         }
