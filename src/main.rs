@@ -17,7 +17,7 @@ use sprite::{build_sprite, MAX_COLORS, SPRITE_GRID};
 fn main() {
     let cfg = config::load_config();
     let base = build_sprite(
-        include_bytes!("../知更鸟·晴歌.png"),
+        include_bytes!("../assets/sprites/qingge.png"),
         SPRITE_GRID,
         MAX_COLORS,
     );
