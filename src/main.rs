@@ -6,6 +6,7 @@ mod config;
 mod frame;
 mod fullscreen;
 mod geom;
+mod hover;
 mod pet;
 mod sprite;
 mod vendor;

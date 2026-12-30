@@ -39,22 +39,32 @@ pub fn premultiply(img: &RgbaImage) -> Vec<u32> {
 }
 
 pub fn scale_nearest(s: &Sprite, factor: u32) -> Sprite {
-    let f = factor.max(1);
-    let width = s.width * f;
-    let height = s.height * f;
-    let mut pixels = vec![0u32; (width * height) as usize];
-    for y in 0..height {
-        let sy = y / f;
-        for x in 0..width {
-            let sx = x / f;
-            pixels[(y * width + x) as usize] = s.pixels[(sy * s.width + sx) as usize];
-        }
-    }
+    let (width, height, pixels) = scale_nearest_pixels(&s.pixels, s.width, s.height, factor);
     Sprite {
         width,
         height,
         pixels,
     }
+}
+
+pub fn scale_nearest_pixels(
+    pixels: &[u32],
+    width: u32,
+    height: u32,
+    factor: u32,
+) -> (u32, u32, Vec<u32>) {
+    let f = factor.max(1);
+    let out_w = width * f;
+    let out_h = height * f;
+    let mut out = vec![0u32; (out_w * out_h) as usize];
+    for y in 0..out_h {
+        let sy = y / f;
+        for x in 0..out_w {
+            let sx = x / f;
+            out[(y * out_w + x) as usize] = pixels[(sy * width + sx) as usize];
+        }
+    }
+    (out_w, out_h, out)
 }
 
 #[cfg(test)]
@@ -99,5 +109,13 @@ mod tests {
         let big = scale_nearest(&s, 2);
         assert_eq!((big.width, big.height), (32, 32));
         assert_eq!(big.pixels[1 * 32 + 1], s.pixels[0]);
+    }
+
+    #[test]
+    fn scale_nearest_pixels_matches_scale_nearest() {
+        let s = build_sprite(&synthetic_png(64), 16, 8);
+        let a = scale_nearest(&s, 2);
+        let (w, h, px) = scale_nearest_pixels(&s.pixels, s.width, s.height, 2);
+        assert_eq!((a.width, a.height, a.pixels), (w, h, px));
     }
 }
