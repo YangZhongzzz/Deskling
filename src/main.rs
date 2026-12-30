@@ -8,6 +8,7 @@ mod fullscreen;
 mod geom;
 mod hover;
 mod pet;
+mod settings;
 mod sprite;
 mod vendor;
 #[cfg(windows)]
