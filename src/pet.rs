@@ -1,0 +1,165 @@
+use crate::anim::Rng;
+use crate::config::Corner;
+use crate::geom::Rect;
+use crate::vendor::squash::SquashSpring;
+
+pub const CLICK_DRAG_THRESHOLD_PX: f32 = 6.0;
+pub const BUBBLE_SECS: f32 = 4.0;
+
+const DEFAULT_LINES: [&str; 4] = ["我在呢", "♪", "怎么了？", "歇一歇吧"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Dragging,
+    Clicked,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pet {
+    pub state: State,
+    pub pos: (i32, i32),
+    pub size: (u32, u32),
+    pub bubble_line: Option<String>,
+    bubble_elapsed: f32,
+    pub spring: SquashSpring,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PetFrameParams {
+    pub scales: (f32, f32),
+    pub bubble: Option<String>,
+}
+
+pub fn is_click(distance_px: f32) -> bool {
+    distance_px <= CLICK_DRAG_THRESHOLD_PX
+}
+
+pub fn corner_anchor(corner: Corner, work: Rect, size: (u32, u32)) -> (i32, i32) {
+    let w = size.0 as i32;
+    let h = size.1 as i32;
+    match corner {
+        Corner::TopLeft => (work.x, work.y),
+        Corner::TopRight => (work.right() - w, work.y),
+        Corner::BottomLeft => (work.x, work.bottom() - h),
+        Corner::BottomRight => (work.right() - w, work.bottom() - h),
+    }
+}
+
+pub fn snap_target(pos: (i32, i32), work: Rect) -> (i32, i32) {
+    work.nearest_corner(pos.0, pos.1)
+}
+
+fn corner_from_point(p: (i32, i32), work: Rect) -> Corner {
+    [
+        Corner::TopLeft,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::BottomRight,
+    ]
+    .into_iter()
+    .find(|&c| work.corner(c) == p)
+    .unwrap_or(Corner::TopLeft)
+}
+
+pub fn new_pet(corner: Corner, work: Rect, size: (u32, u32)) -> Pet {
+    Pet {
+        state: State::Idle,
+        pos: corner_anchor(corner, work, size),
+        size,
+        bubble_line: None,
+        bubble_elapsed: 0.0,
+        spring: SquashSpring::default(),
+    }
+}
+
+impl Pet {
+    pub fn on_click(&mut self, rng: &mut Rng, lines: &[String]) {
+        let line = if lines.is_empty() {
+            DEFAULT_LINES[(rng.next_u32() as usize) % DEFAULT_LINES.len()].to_string()
+        } else {
+            lines[(rng.next_u32() as usize) % lines.len()].clone()
+        };
+        self.bubble_line = Some(line);
+        self.bubble_elapsed = 0.0;
+        self.state = State::Clicked;
+        self.spring.trigger_hop();
+    }
+
+    pub fn on_drag_to(&mut self, pos: (i32, i32)) {
+        self.pos = pos;
+        self.state = State::Dragging;
+    }
+
+    pub fn on_release(&mut self, work: Rect, snap: bool) {
+        if snap {
+            let target = snap_target(self.pos, work);
+            let corner = corner_from_point(target, work);
+            self.pos = corner_anchor(corner, work, self.size);
+        }
+        self.state = State::Idle;
+    }
+
+    pub fn update(&mut self, dt: f32, time: f32) -> PetFrameParams {
+        let scales = self.spring.step(dt, time, self.state == State::Idle);
+        if self.state == State::Clicked {
+            self.bubble_elapsed += dt;
+            if self.bubble_elapsed >= BUBBLE_SECS {
+                self.bubble_line = None;
+                self.state = State::Idle;
+            }
+        }
+        PetFrameParams {
+            scales,
+            bubble: self.bubble_line.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work() -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        }
+    }
+
+    #[test]
+    fn click_vs_drag_threshold() {
+        assert!(is_click(3.0));
+        assert!(!is_click(10.0));
+    }
+
+    #[test]
+    fn click_shows_line_then_hides() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        p.on_click(&mut Rng::new(1), &["好呀".to_string()]);
+        assert_eq!(p.state, State::Clicked);
+        assert_eq!(p.bubble_line.as_deref(), Some("好呀"));
+        for _ in 0..((BUBBLE_SECS / 0.016) as usize + 8) {
+            p.update(0.016, 0.0);
+        }
+        assert!(p.bubble_line.is_none());
+    }
+
+    #[test]
+    fn drag_then_release_snaps_to_corner() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        p.on_drag_to((500, 400));
+        assert_eq!(p.pos, (500, 400));
+        p.on_release(work(), true);
+        assert_eq!(p.pos, corner_anchor(Corner::TopLeft, work(), (256, 256)));
+    }
+
+    #[test]
+    fn empty_lines_fallback_to_default() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        p.on_click(&mut Rng::new(1), &[]);
+        assert!(p.bubble_line.is_some());
+    }
+}
