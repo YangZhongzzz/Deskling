@@ -28,7 +28,7 @@ pub fn next_idle_interval(rng: &mut Rng) -> f32 {
 }
 
 pub fn clamp_scales(scale_x: f32, scale_y: f32) -> (f32, f32) {
-    (scale_x.clamp(0.75, 1.30), scale_y.clamp(0.75, 1.30))
+    (scale_x.clamp(0.75, 1.0), scale_y.clamp(0.75, 1.0))
 }
 
 #[cfg(test)]
@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn clamp_scales_bounds() {
-        assert_eq!(clamp_scales(0.0, 99.0), (0.75, 1.30));
+        assert_eq!(clamp_scales(0.0, 99.0), (0.75, 1.0));
         assert_eq!(clamp_scales(1.0, 1.0), (1.0, 1.0));
     }
 }

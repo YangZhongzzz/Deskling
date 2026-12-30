@@ -74,7 +74,7 @@ unsafe fn render(hwnd: HWND) {
     if app.pet.state == State::Idle {
         app.idle_timer += dt;
         if app.idle_timer >= app.idle_interval {
-            app.pet.spring.trigger_hop();
+            app.pet.spring.trigger_land();
             app.idle_timer = 0.0;
             app.idle_interval = next_idle_interval(&mut app.rng);
         }

@@ -85,7 +85,7 @@ impl Pet {
         self.bubble_line = Some(line);
         self.bubble_elapsed = 0.0;
         self.state = State::Clicked;
-        self.spring.trigger_hop();
+        self.spring.trigger_land();
     }
 
     pub fn on_drag_to(&mut self, pos: (i32, i32)) {
@@ -105,7 +105,7 @@ impl Pet {
     }
 
     pub fn update(&mut self, dt: f32, time: f32) -> PetFrameParams {
-        let (sx, sy) = self.spring.step(dt, time, self.state == State::Idle);
+        let (spring_x, spring_y) = self.spring.step(dt, time, false);
         if self.bubble_line.is_some() {
             self.bubble_elapsed += dt;
             if self.bubble_elapsed >= BUBBLE_SECS {
@@ -117,7 +117,10 @@ impl Pet {
             }
         }
         let s = self.anim_strength.clamp(0.0, 2.0);
-        let scales = (1.0 + (sx - 1.0) * s, 1.0 + (sy - 1.0) * s);
+        let breathe = 0.012 * ((time * 1.6).sin() + 1.0) * s;
+        let sx = 1.0 + (spring_x - 1.0) * s - breathe * 0.4;
+        let sy = 1.0 + (spring_y - 1.0) * s - breathe;
+        let scales = crate::anim::clamp_scales(sx, sy);
         PetFrameParams {
             scales,
             bubble: self.bubble_line.clone(),
@@ -188,5 +191,17 @@ mod tests {
         p.spring.trigger_hop();
         let out = p.update(0.016, 1.0);
         assert_eq!(out.scales, (1.0, 1.0));
+    }
+
+    #[test]
+    fn idle_scales_never_exceed_one() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        let mut t = 0.0f32;
+        while t < 10.0 {
+            let out = p.update(0.016, t);
+            assert!(out.scales.0 <= 1.0001, "scale_x {} at t {t}", out.scales.0);
+            assert!(out.scales.1 <= 1.0001, "scale_y {} at t {t}", out.scales.1);
+            t += 0.016;
+        }
     }
 }

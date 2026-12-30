@@ -31,6 +31,7 @@ impl SquashSpring {
     }
 
     /// Trigger a launch stretch (narrower & taller) on hop or toss.
+    #[allow(dead_code)]
     pub fn trigger_hop(&mut self) {
         self.scale_x = 0.88;
         self.scale_y = 1.14;
