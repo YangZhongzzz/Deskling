@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod anim;
 mod bubble;
 mod config;
@@ -10,7 +12,7 @@ mod vendor;
 #[cfg(windows)]
 mod window;
 
-use sprite::{build_sprite, scale_nearest, MAX_COLORS, SPRITE_GRID};
+use sprite::{build_sprite, MAX_COLORS, SPRITE_GRID};
 
 fn main() {
     let cfg = config::load_config();
@@ -31,7 +33,7 @@ fn main() {
         let args: Vec<String> = std::env::args().collect();
         if args.get(1).map(String::as_str) == Some("--selfcheck") {
             let font = bubble::load_font();
-            let display = scale_nearest(&base, cfg.scale);
+            let display = sprite::scale_nearest(&base, cfg.scale);
             println!(
                 "sprite: {}x{} (scale {})",
                 display.width, display.height, cfg.scale

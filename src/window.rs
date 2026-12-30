@@ -1,36 +1,38 @@
 #![cfg(windows)]
+#![allow(static_mut_refs)]
 
 use std::ptr::null_mut;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use windows::core::{PCWSTR, w};
+use fontdue::Font;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    BOOL, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-    SelectObject, UpdateLayeredWindow, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS,
-    HDC, HGDIOBJ, HBITMAP, BI_RGB, AC_SRC_ALPHA,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, AC_SRC_ALPHA, DIB_RGB_COLORS, HGDIOBJ,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
-    GetWindowRect, KillTimer, PostQuitMessage, RegisterClassW, ReleaseCapture, SetCapture,
-    SetTimer, ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage,
-    UpdateLayeredWindow as _,
-    WNDCLASSW, CS_HREDRAW, CS_VREDRAW, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SPI_GETWORKAREA, SW_HIDE, SW_SHOWNA, TPM_NONOTIFY, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer,
+    PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, SystemParametersInfoW, TrackPopupMenu,
+    TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, MF_STRING, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    TPM_NONOTIFY, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::anim::Rng;
-use crate::bubble::{self, Font};
-use crate::config::{Config, Corner};
-use crate::frame::compose_frame;
+use crate::anim::{next_idle_interval, Rng};
+use crate::bubble;
+use crate::config::Config;
+use crate::frame::{compose_frame, Frame};
 use crate::fullscreen::is_covering_fullscreen;
 use crate::geom::Rect;
-use crate::pet::{is_click, new_pet, Pet};
+use crate::pet::{corner_anchor, is_click, new_pet, Pet, State};
 use crate::sprite::{scale_nearest, Sprite};
 
 const ID_CYCLE_CORNER: usize = 1;
@@ -48,9 +50,11 @@ struct App {
     dragging: bool,
     drag_offset: (i32, i32),
     press_pos: (i32, i32),
+    start: Instant,
     last_tick: Instant,
+    idle_timer: f32,
+    idle_interval: f32,
     hidden: bool,
-    hwnd: HWND,
 }
 
 static mut APP: Option<App> = None;
@@ -59,22 +63,22 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn wndclass_name() -> Vec<u16> {
-    utf16("QinggePetWindow")
-}
-
-unsafe fn app_mut() -> &'static mut App {
-    APP.as_mut().expect("app not initialized")
-}
-
 unsafe fn render(hwnd: HWND) {
     let app = APP.as_mut().expect("app not initialized");
     let now = Instant::now();
     let dt = now.duration_since(app.last_tick).as_secs_f32().min(0.05);
     app.last_tick = now;
-    let time = now.elapsed().as_secs_f32();
+    let time = now.duration_since(app.start).as_secs_f32();
 
     let params = app.pet.update(dt, time);
+    if app.pet.state == State::Idle {
+        app.idle_timer += dt;
+        if app.idle_timer >= app.idle_interval {
+            app.pet.spring.trigger_hop();
+            app.idle_timer = 0.0;
+            app.idle_interval = next_idle_interval(&mut app.rng);
+        }
+    }
     let bubble = params
         .bubble
         .as_deref()
@@ -91,7 +95,6 @@ unsafe fn render(hwnd: HWND) {
     let win_x = pet_x - ((frame.width - app.display_sprite.width) / 2) as i32;
     let win_y = pet_y - bubble_h as i32;
 
-    // Fullscreen auto-hide
     let should_hide = if app.cfg.hide_on_fullscreen {
         let mon = Rect {
             x: 0,
@@ -100,7 +103,7 @@ unsafe fn render(hwnd: HWND) {
             h: GetSystemMetrics(SM_CYSCREEN),
         };
         let mut wr = RECT::default();
-        if GetWindowRect(GetForegroundWindow(), &mut wr).as_bool() {
+        if GetWindowRect(GetForegroundWindow(), &mut wr).is_ok() {
             let win = Rect {
                 x: wr.left,
                 y: wr.top,
@@ -125,7 +128,7 @@ unsafe fn render(hwnd: HWND) {
     blit(hwnd, &frame, win_x, win_y);
 }
 
-unsafe fn blit(hwnd: HWND, frame: &crate::frame::Frame, x: i32, y: i32) {
+unsafe fn blit(hwnd: HWND, frame: &Frame, x: i32, y: i32) {
     let screen_dc = GetDC(hwnd);
     let mem_dc = CreateCompatibleDC(screen_dc);
 
@@ -135,7 +138,7 @@ unsafe fn blit(hwnd: HWND, frame: &crate::frame::Frame, x: i32, y: i32) {
         biHeight: -(frame.height as i32),
         biPlanes: 1,
         biBitCount: 32,
-        biCompression: BI_RGB.0,
+        biCompression: 0,
         biSizeImage: 0,
         biXPelsPerMeter: 0,
         biYPelsPerMeter: 0,
@@ -148,15 +151,22 @@ unsafe fn blit(hwnd: HWND, frame: &crate::frame::Frame, x: i32, y: i32) {
     };
 
     let mut bits: *mut core::ffi::c_void = null_mut();
-    let hbmp: HBITMAP = CreateDIBSection(mem_dc, &info, DIB_RGB_COLORS, &mut bits, None, 0)
-        .expect("CreateDIBSection failed");
+    let hbmp = CreateDIBSection(
+        mem_dc,
+        &info,
+        DIB_RGB_COLORS,
+        &mut bits,
+        HANDLE::default(),
+        0,
+    )
+    .expect("CreateDIBSection failed");
     std::ptr::copy_nonoverlapping(
         frame.pixels.as_ptr(),
         bits as *mut u32,
         frame.pixels.len(),
     );
 
-    let old: HGDIOBJ = SelectObject(mem_dc, hbmp);
+    let old: HGDIOBJ = SelectObject(mem_dc, HGDIOBJ(hbmp.0));
     let pt_dst = POINT { x, y };
     let size = SIZE {
         cx: frame.width as i32,
@@ -172,19 +182,19 @@ unsafe fn blit(hwnd: HWND, frame: &crate::frame::Frame, x: i32, y: i32) {
     let _ = UpdateLayeredWindow(
         hwnd,
         screen_dc,
-        Some(&pt_dst),
-        Some(&size),
+        Some(&pt_dst as *const POINT),
+        Some(&size as *const SIZE),
         mem_dc,
-        Some(&pt_src),
+        Some(&pt_src as *const POINT),
         COLORREF(0),
-        Some(&blend),
+        Some(&blend as *const BLENDFUNCTION),
         ULW_ALPHA,
     );
 
     SelectObject(mem_dc, old);
-    DeleteObject(hbmp);
-    DeleteDC(mem_dc);
-    ReleaseDC(hwnd, screen_dc);
+    let _ = DeleteObject(HGDIOBJ(hbmp.0));
+    let _ = DeleteDC(mem_dc);
+    let _ = ReleaseDC(hwnd, screen_dc);
 }
 
 unsafe fn show_menu(hwnd: HWND) {
@@ -199,7 +209,7 @@ unsafe fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(v.as_ptr()));
     }
     let mut cursor = POINT::default();
-    if GetCursorPos(&mut cursor).as_bool() {
+    if GetCursorPos(&mut cursor).is_ok() {
         let _ = TrackPopupMenu(
             menu,
             TPM_RIGHTBUTTON | TPM_NONOTIFY,
@@ -214,9 +224,9 @@ unsafe fn show_menu(hwnd: HWND) {
 }
 
 unsafe fn cycle_corner() {
-    let app = app_mut();
+    let app = APP.as_mut().expect("app not initialized");
     app.cfg.corner = app.cfg.corner.next();
-    app.pet.pos = crate::pet::corner_anchor(
+    app.pet.pos = corner_anchor(
         app.cfg.corner,
         app.work,
         (app.display_sprite.width, app.display_sprite.height),
@@ -225,11 +235,11 @@ unsafe fn cycle_corner() {
 }
 
 unsafe fn cycle_size() {
-    let app = app_mut();
+    let app = APP.as_mut().expect("app not initialized");
     app.cfg.scale = app.cfg.scale % 4 + 1;
     app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
     app.pet.size = (app.display_sprite.width, app.display_sprite.height);
-    app.pet.pos = crate::pet::corner_anchor(app.cfg.corner, app.work, app.pet.size);
+    app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
     let _ = crate::config::save_config(&app.cfg);
 }
 
@@ -237,28 +247,25 @@ unsafe extern "system" fn wndproc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
-    lparam: LPARAM,
+    _lparam: LPARAM,
 ) -> LRESULT {
     match msg {
         WM_TIMER => render(hwnd),
         WM_LBUTTONDOWN => {
             let mut cursor = POINT::default();
-            if GetCursorPos(&mut cursor).as_bool() {
-                let app = app_mut();
+            if GetCursorPos(&mut cursor).is_ok() {
+                let app = APP.as_mut().expect("app not initialized");
                 app.press_pos = (cursor.x, cursor.y);
-                app.drag_offset = (
-                    cursor.x - app.pet.pos.0,
-                    cursor.y - app.pet.pos.1,
-                );
+                app.drag_offset = (cursor.x - app.pet.pos.0, cursor.y - app.pet.pos.1);
                 app.dragging = true;
             }
             let _ = SetCapture(hwnd);
         }
         WM_MOUSEMOVE => {
-            let app = app_mut();
+            let app = APP.as_mut().expect("app not initialized");
             if app.dragging {
                 let mut cursor = POINT::default();
-                if GetCursorPos(&mut cursor).as_bool() {
+                if GetCursorPos(&mut cursor).is_ok() {
                     app.pet.on_drag_to((
                         cursor.x - app.drag_offset.0,
                         cursor.y - app.drag_offset.1,
@@ -268,10 +275,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
-            let app = app_mut();
+            let app = APP.as_mut().expect("app not initialized");
             app.dragging = false;
             let mut cursor = POINT::default();
-            if GetCursorPos(&mut cursor).as_bool() {
+            if GetCursorPos(&mut cursor).is_ok() {
                 let dx = (cursor.x - app.press_pos.0) as f32;
                 let dy = (cursor.y - app.press_pos.1) as f32;
                 let dist = (dx * dx + dy * dy).sqrt();
@@ -280,6 +287,7 @@ unsafe extern "system" fn wndproc(
                     app.pet.on_click(&mut app.rng, &lines);
                 } else {
                     app.pet.on_release(app.work, app.cfg.snap_to_corner);
+                    app.pet.spring.trigger_land();
                 }
             }
         }
@@ -291,7 +299,6 @@ unsafe extern "system" fn wndproc(
                 ID_CYCLE_SIZE => cycle_size(),
                 ID_QUIT => {
                     let _ = KillTimer(hwnd, 1);
-                    let _ = DestroyMenuDefault();
                     PostQuitMessage(0);
                 }
                 _ => {}
@@ -301,17 +308,16 @@ unsafe extern "system" fn wndproc(
             let _ = KillTimer(hwnd, 1);
             PostQuitMessage(0);
         }
-        _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
+        _ => return DefWindowProcW(hwnd, msg, wparam, _lparam),
     }
     LRESULT(0)
 }
 
-unsafe fn DestroyMenuDefault() {}
-
 pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
     unsafe {
-        let instance = GetModuleHandleW(None).expect("GetModuleHandleW failed");
-        let class_name = wndclass_name();
+        let module = GetModuleHandleW(None).expect("GetModuleHandleW failed");
+        let instance = HINSTANCE(module.0);
+        let class_name = utf16("QinggePetWindow");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
@@ -350,20 +356,25 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
         )
         .expect("CreateWindowExW failed");
 
+        let mut rng = Rng::new(0x9E37_79B9_7F4A_7C15);
+        let idle_interval = next_idle_interval(&mut rng);
+
         APP = Some(App {
             cfg,
             font,
             base_sprite,
             display_sprite,
             pet,
-            rng: Rng::new(0x9E37_79B9_7F4A_7C15),
+            rng,
             work,
             dragging: false,
             drag_offset: (0, 0),
             press_pos: (0, 0),
+            start: Instant::now(),
             last_tick: Instant::now(),
+            idle_timer: 0.0,
+            idle_interval,
             hidden: false,
-            hwnd,
         });
 
         let _ = SetTimer(hwnd, 1, 16, None);
@@ -384,9 +395,9 @@ unsafe fn work_area() -> Rect {
         SPI_GETWORKAREA,
         0,
         Some(&mut rect as *mut RECT as *mut core::ffi::c_void),
-        0,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
     )
-    .as_bool()
+    .is_ok()
     {
         Rect {
             x: rect.left,

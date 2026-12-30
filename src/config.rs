@@ -21,6 +21,7 @@ impl Corner {
         }
     }
 
+    #[allow(dead_code)]
     pub fn id(&self) -> &'static str {
         match self {
             Corner::BottomRight => "bottom_right",
