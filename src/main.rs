@@ -2,9 +2,47 @@ mod anim;
 mod bubble;
 mod config;
 mod frame;
+mod fullscreen;
 mod geom;
 mod pet;
 mod sprite;
 mod vendor;
+#[cfg(windows)]
+mod window;
 
-fn main() {}
+use sprite::{build_sprite, scale_nearest, MAX_COLORS, SPRITE_GRID};
+
+fn main() {
+    let cfg = config::load_config();
+    let base = build_sprite(
+        include_bytes!("../知更鸟·晴歌.png"),
+        SPRITE_GRID,
+        MAX_COLORS,
+    );
+
+    #[cfg(windows)]
+    {
+        let font = bubble::load_font();
+        window::run(cfg, base, font);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some("--selfcheck") {
+            let font = bubble::load_font();
+            let display = scale_nearest(&base, cfg.scale);
+            println!(
+                "sprite: {}x{} (scale {})",
+                display.width, display.height, cfg.scale
+            );
+            for line in &cfg.lines {
+                let b = bubble::render_bubble(line, &font, cfg.scale);
+                println!("bubble {:?}: {}x{}", line, b.width, b.height);
+            }
+            std::process::exit(0);
+        }
+        eprintln!("qingge-pet targets Windows; run with --selfcheck to verify assets.");
+        std::process::exit(2);
+    }
+}
