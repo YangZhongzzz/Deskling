@@ -21,6 +21,7 @@ pub struct Pet {
     pub pos: (i32, i32),
     pub size: (u32, u32),
     pub bubble_line: Option<String>,
+    pub anim_strength: f32,
     bubble_elapsed: f32,
     pub spring: SquashSpring,
 }
@@ -68,6 +69,7 @@ pub fn new_pet(corner: Corner, work: Rect, size: (u32, u32)) -> Pet {
         pos: corner_anchor(corner, work, size),
         size,
         bubble_line: None,
+        anim_strength: 1.0,
         bubble_elapsed: 0.0,
         spring: SquashSpring::default(),
     }
@@ -89,6 +91,8 @@ impl Pet {
     pub fn on_drag_to(&mut self, pos: (i32, i32)) {
         self.pos = pos;
         self.state = State::Dragging;
+        self.bubble_line = None;
+        self.bubble_elapsed = 0.0;
     }
 
     pub fn on_release(&mut self, work: Rect, snap: bool) {
@@ -101,14 +105,19 @@ impl Pet {
     }
 
     pub fn update(&mut self, dt: f32, time: f32) -> PetFrameParams {
-        let scales = self.spring.step(dt, time, self.state == State::Idle);
-        if self.state == State::Clicked {
+        let (sx, sy) = self.spring.step(dt, time, self.state == State::Idle);
+        if self.bubble_line.is_some() {
             self.bubble_elapsed += dt;
             if self.bubble_elapsed >= BUBBLE_SECS {
                 self.bubble_line = None;
-                self.state = State::Idle;
+                self.bubble_elapsed = 0.0;
+                if self.state == State::Clicked {
+                    self.state = State::Idle;
+                }
             }
         }
+        let s = self.anim_strength.clamp(0.0, 2.0);
+        let scales = (1.0 + (sx - 1.0) * s, 1.0 + (sy - 1.0) * s);
         PetFrameParams {
             scales,
             bubble: self.bubble_line.clone(),
@@ -161,5 +170,23 @@ mod tests {
         let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
         p.on_click(&mut Rng::new(1), &[]);
         assert!(p.bubble_line.is_some());
+    }
+
+    #[test]
+    fn drag_clears_bubble() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        p.on_click(&mut Rng::new(1), &["好呀".to_string()]);
+        assert!(p.bubble_line.is_some());
+        p.on_drag_to((100, 100));
+        assert!(p.bubble_line.is_none());
+    }
+
+    #[test]
+    fn anim_strength_zero_flattens_scales() {
+        let mut p = new_pet(Corner::BottomRight, work(), (256, 256));
+        p.anim_strength = 0.0;
+        p.spring.trigger_hop();
+        let out = p.update(0.016, 1.0);
+        assert_eq!(out.scales, (1.0, 1.0));
     }
 }

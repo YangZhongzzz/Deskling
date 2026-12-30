@@ -60,6 +60,7 @@ pub fn default_config() -> Config {
 
 pub fn validate(mut c: Config) -> Config {
     c.scale = c.scale.clamp(1, 4);
+    c.anim_strength = c.anim_strength.clamp(0.0, 2.0);
     c
 }
 
@@ -120,8 +121,13 @@ mod tests {
         assert_eq!(c.scale, 2);
         assert_eq!(c.corner, Corner::BottomRight);
         assert_eq!(c.lines.len(), 4);
-        let bad = Config { scale: 99, ..default_config() };
-        assert_eq!(validate(bad).scale, 4);
+        let v = validate(Config {
+            scale: 99,
+            anim_strength: 99.0,
+            ..default_config()
+        });
+        assert_eq!(v.scale, 4);
+        assert_eq!(v.anim_strength, 2.0);
     }
 
     #[test]

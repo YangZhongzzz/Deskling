@@ -129,7 +129,7 @@ unsafe fn render(hwnd: HWND) {
 }
 
 unsafe fn blit(hwnd: HWND, frame: &Frame, x: i32, y: i32) {
-    let screen_dc = GetDC(hwnd);
+    let screen_dc = GetDC(None);
     let mem_dc = CreateCompatibleDC(screen_dc);
 
     let header = BITMAPINFOHEADER {
@@ -194,7 +194,7 @@ unsafe fn blit(hwnd: HWND, frame: &Frame, x: i32, y: i32) {
     SelectObject(mem_dc, old);
     let _ = DeleteObject(HGDIOBJ(hbmp.0));
     let _ = DeleteDC(mem_dc);
-    let _ = ReleaseDC(hwnd, screen_dc);
+    let _ = ReleaseDC(None, screen_dc);
 }
 
 unsafe fn show_menu(hwnd: HWND) {
@@ -334,11 +334,12 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
 
         let display_sprite = scale_nearest(&base_sprite, cfg.scale);
         let work = work_area();
-        let pet = new_pet(
+        let mut pet = new_pet(
             cfg.corner,
             work,
             (display_sprite.width, display_sprite.height),
         );
+        pet.anim_strength = cfg.anim_strength;
 
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
