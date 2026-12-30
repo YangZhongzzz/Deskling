@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
-use crate::config::{Config, Corner};
+use crate::config::{Corner, DesklingConfig};
 use crate::geom::Rect;
 
 const PANEL_W: i32 = 380;
@@ -59,7 +59,7 @@ fn utf16z(s: &str) -> Vec<u16> {
 
 struct SettingsState {
     hwnd: HWND,
-    cfg: Config,
+    cfg: DesklingConfig,
     edit: HWND,
     text_font: HFONT,
     dragging_window: bool,
@@ -158,7 +158,7 @@ fn render_panel() -> Vec<u32> {
     draw_button(&mut buf, lay.minus, false);
     draw_button(&mut buf, lay.plus, false);
 
-    let slider_frac = (cfg.anim_strength / 2.0).clamp(0.0, 1.0);
+    let slider_frac = (cfg.pets[0].anim_strength / 2.0).clamp(0.0, 1.0);
     let handle_x = lay.slider.x + ((lay.slider.w - 12) as f32 * slider_frac) as i32;
     fill_rect(&mut buf, lay.slider, BUTTON_EDGE);
     fill_rect(
@@ -168,7 +168,7 @@ fn render_panel() -> Vec<u32> {
     );
     fill_rect(&mut buf, rect(handle_x, lay.slider.y, 12, lay.slider.h), BUTTON_ACTIVE_EDGE);
 
-    draw_toggle(&mut buf, lay.autostart, cfg.auto_start);
+    draw_toggle(&mut buf, lay.autostart, cfg.app.auto_start);
 
     let corner_values = [
         Corner::BottomRight,
@@ -180,11 +180,11 @@ fn render_panel() -> Vec<u32> {
         draw_button(
             &mut buf,
             lay.corners[i],
-            cfg.pos.is_none() && cfg.corner == corner_values[i],
+            cfg.pets[0].pos.is_none() && cfg.pets[0].corner == corner_values[i],
         );
     }
     draw_button(&mut buf, lay.remember, false);
-    draw_toggle(&mut buf, lay.snap, cfg.snap_to_corner);
+    draw_toggle(&mut buf, lay.snap, cfg.pets[0].snap_to_corner);
 
     draw_button(&mut buf, lay.add, false);
     draw_button(&mut buf, lay.remove, false);
@@ -234,38 +234,38 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     let mut changed = false;
     let state = SETTINGS.as_mut().expect("settings not initialized");
     if hit(x, y, lay.minus) {
-        state.cfg.scale = crate::settings::prev_scale(state.cfg.scale);
+        state.cfg.pets[0].scale = crate::settings::prev_scale(state.cfg.pets[0].scale);
         changed = true;
     } else if hit(x, y, lay.plus) {
-        state.cfg.scale = crate::settings::next_scale(state.cfg.scale);
+        state.cfg.pets[0].scale = crate::settings::next_scale(state.cfg.pets[0].scale);
         changed = true;
     } else if hit(x, y, lay.autostart) {
-        let next = !state.cfg.auto_start;
+        let next = !state.cfg.app.auto_start;
         if crate::autostart::set_auto_start(next).is_ok() {
-            state.cfg.auto_start = next;
+            state.cfg.app.auto_start = next;
             changed = true;
         }
     } else if hit(x, y, lay.snap) {
-        state.cfg.snap_to_corner = !state.cfg.snap_to_corner;
+        state.cfg.pets[0].snap_to_corner = !state.cfg.pets[0].snap_to_corner;
         changed = true;
     } else if hit(x, y, lay.remember) {
-        state.cfg.pos = Some(crate::window::pet_position());
+        state.cfg.pets[0].pos = Some(crate::window::pet_position());
         changed = true;
     } else if hit(x, y, lay.add) {
         let mut buf = [0u16; 512];
         let len = GetWindowTextW(state.edit, &mut buf);
         let text = String::from_utf16_lossy(&buf[..len as usize]);
-        crate::settings::add_line(&mut state.cfg.lines, &text);
+        crate::settings::add_line(&mut state.cfg.pets[0].lines, &text);
         let _ = SetWindowTextW(state.edit, w!(""));
         changed = true;
     } else if hit(x, y, lay.remove) {
-        if !state.cfg.lines.is_empty() {
-            let i = state.cfg.lines.len() - 1;
-            crate::settings::remove_line(&mut state.cfg.lines, i);
+        if !state.cfg.pets[0].lines.is_empty() {
+            let i = state.cfg.pets[0].lines.len() - 1;
+            crate::settings::remove_line(&mut state.cfg.pets[0].lines, i);
         }
         changed = true;
     } else if hit(x, y, lay.reset) {
-        state.cfg.lines = crate::settings::default_lines();
+        state.cfg.pets[0].lines = crate::settings::default_lines();
         changed = true;
     } else {
         let corner_values = [
@@ -276,8 +276,8 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
         ];
         for i in 0..4 {
             if hit(x, y, lay.corners[i]) {
-                state.cfg.corner = corner_values[i];
-                state.cfg.pos = None;
+                state.cfg.pets[0].corner = corner_values[i];
+                state.cfg.pets[0].pos = None;
                 changed = true;
                 break;
             }
@@ -294,7 +294,7 @@ unsafe fn slider_update(hwnd: HWND, x: i32) {
     let lay = layout();
     let state = SETTINGS.as_mut().expect("settings not initialized");
     let v = crate::settings::slider_value(x, lay.slider);
-    state.cfg.anim_strength = v;
+    state.cfg.pets[0].anim_strength = v;
     crate::window::update_config(state.cfg.clone());
     let _ = InvalidateRect(hwnd, None, true);
 }
@@ -413,25 +413,26 @@ unsafe fn paint(_hwnd: HWND, hdc: HDC) {
     let lay = layout();
     let state = SETTINGS.as_ref().expect("settings not initialized");
     let cfg = &state.cfg;
+    let pet = &cfg.pets[0];
     let _ = SelectObject(hdc, HGDIOBJ(state.text_font.0));
     let _ = SetBkMode(hdc, TRANSPARENT);
 
-    out_text(hdc, 16, 8, "晴歌 · 设置", TEXT_RGB);
+    out_text(hdc, 16, 8, "Deskling · 设置", TEXT_RGB);
     out_text_centered(hdc, lay.close, "×", TEXT_DIM_RGB);
 
     out_text(hdc, 16, 48, "大小", TEXT_RGB);
     out_text_centered(hdc, lay.minus, "−", TEXT_ON_BUTTON_RGB);
     out_text_centered(hdc, lay.plus, "＋", TEXT_ON_BUTTON_RGB);
-    out_text(hdc, 176, 84, &format!("{}x", cfg.scale), TEXT_DIM_RGB);
+    out_text(hdc, 176, 84, &format!("{}x", pet.scale), TEXT_DIM_RGB);
 
     out_text(hdc, 16, 136, "动画强度", TEXT_RGB);
-    out_text(hdc, 266, 160, &format!("{:.1}", cfg.anim_strength), TEXT_DIM_RGB);
+    out_text(hdc, 266, 160, &format!("{:.1}", pet.anim_strength), TEXT_DIM_RGB);
 
     out_text(hdc, 16, 210, "开机自启", TEXT_RGB);
     out_text_centered(
         hdc,
         lay.autostart,
-        if cfg.auto_start { "开" } else { "关" },
+        if cfg.app.auto_start { "开" } else { "关" },
         TEXT_ON_BUTTON_RGB,
     );
 
@@ -445,12 +446,12 @@ unsafe fn paint(_hwnd: HWND, hdc: HDC) {
     out_text_centered(
         hdc,
         lay.snap,
-        if cfg.snap_to_corner { "开" } else { "关" },
+        if pet.snap_to_corner { "开" } else { "关" },
         TEXT_ON_BUTTON_RGB,
     );
 
     out_text(hdc, 16, 394, "台词", TEXT_RGB);
-    for (i, line) in cfg.lines.iter().take(2).enumerate() {
+    for (i, line) in pet.lines.iter().take(2).enumerate() {
         let label = if line.chars().count() > 16 {
             let cut: String = line.chars().take(16).collect();
             format!("{cut}…")
@@ -467,7 +468,7 @@ unsafe fn paint(_hwnd: HWND, hdc: HDC) {
     out_text_centered(hdc, lay.close_panel, "关闭面板", TEXT_ON_BUTTON_RGB);
 }
 
-pub fn show(cfg: Config) {
+pub fn show(cfg: DesklingConfig) {
     unsafe {
         if let Some(state) = SETTINGS.as_mut() {
             state.cfg = cfg;
@@ -478,7 +479,7 @@ pub fn show(cfg: Config) {
 
         let module = GetModuleHandleW(None).expect("GetModuleHandleW failed");
         let instance = HINSTANCE(module.0);
-        let class_name = utf16z("QinggePetSettingsWindow");
+        let class_name = utf16z("DesklingSettingsWindow");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(settings_wndproc),
@@ -501,7 +502,7 @@ pub fn show(cfg: Config) {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST,
             PCWSTR(class_name.as_ptr()),
-            w!("晴歌 · 设置"),
+            w!("Deskling · 设置"),
             WS_POPUP,
             x,
             y,

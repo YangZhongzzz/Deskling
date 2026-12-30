@@ -152,6 +152,7 @@ pub fn validate(mut c: DesklingConfig) -> DesklingConfig {
     c
 }
 
+#[allow(dead_code)]
 pub fn active_pet(c: &DesklingConfig) -> &PetConfig {
     &c.pets[0]
 }

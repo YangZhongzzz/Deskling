@@ -98,12 +98,12 @@ mod tests {
     #[test]
     fn run_value_quotes_and_escapes() {
         assert_eq!(
-            run_value_from_path(r#"C:\Program Files\Qingge\qingge-pet.exe"#),
-            "\"C:\\Program Files\\Qingge\\qingge-pet.exe\""
+            run_value_from_path(r#"C:\Program Files\Deskling\deskling.exe"#),
+            "\"C:\\Program Files\\Deskling\\deskling.exe\""
         );
         assert_eq!(
-            run_value_from_path(r"C:\Qingge\qingge-pet.exe"),
-            "\"C:\\Qingge\\qingge-pet.exe\""
+            run_value_from_path(r"C:\Deskling\deskling.exe"),
+            "\"C:\\Deskling\\deskling.exe\""
         );
     }
 }

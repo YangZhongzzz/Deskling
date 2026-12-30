@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::anim::{next_idle_interval, Rng};
 use crate::bubble;
-use crate::config::Config;
+use crate::config::{AppConfig, DesklingConfig, PetConfig};
 use crate::cursor::PetCursor;
 use crate::frame::{compose_frame, Frame};
 use crate::fullscreen::is_covering_fullscreen;
@@ -44,9 +44,9 @@ const ID_QUIT: usize = 3;
 const ID_SETTINGS: usize = 4;
 
 
-struct App {
-    cfg: Config,
-    font: Font,
+struct PetInstance {
+    hwnd: HWND,
+    cfg: PetConfig,
     base_sprite: Sprite,
     display_sprite: Sprite,
     cursor: PetCursor,
@@ -63,14 +63,33 @@ struct App {
     hidden: bool,
 }
 
-static mut APP: Option<App> = None;
+static mut INSTANCES: Vec<PetInstance> = Vec::new();
+static mut APP_CONFIG: Option<AppConfig> = None;
+static mut FONT: Option<Font> = None;
+
+unsafe fn instance_index(hwnd: HWND) -> usize {
+    INSTANCES
+        .iter()
+        .position(|i| i.hwnd == hwnd)
+        .expect("instance not found")
+}
+
+unsafe fn persist_config() {
+    let app = APP_CONFIG
+        .as_ref()
+        .expect("app config not initialized")
+        .clone();
+    let pets = INSTANCES.iter().map(|i| i.cfg.clone()).collect();
+    let _ = crate::config::save_config(&DesklingConfig { app, pets });
+}
 
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 unsafe fn render(hwnd: HWND) {
-    let app = APP.as_mut().expect("app not initialized");
+    let idx = instance_index(hwnd);
+    let app = &mut INSTANCES[idx];
     let now = Instant::now();
     let dt = now.duration_since(app.last_tick).as_secs_f32().min(0.05);
     app.last_tick = now;
@@ -88,7 +107,10 @@ unsafe fn render(hwnd: HWND) {
     let bubble = params
         .bubble
         .as_deref()
-        .map(|line| bubble::render_bubble(line, &app.font, app.cfg.scale));
+        .map(|line| {
+            let font = FONT.as_ref().expect("font not initialized");
+            bubble::render_bubble(line, font, app.cfg.scale)
+        });
     let frame = compose_frame(
         &app.display_sprite,
         bubble.as_ref(),
@@ -230,8 +252,9 @@ unsafe fn show_menu(hwnd: HWND) {
     let _ = DestroyMenu(menu);
 }
 
-unsafe fn cycle_corner() {
-    let app = APP.as_mut().expect("app not initialized");
+unsafe fn cycle_corner(hwnd: HWND) {
+    let idx = instance_index(hwnd);
+    let app = &mut INSTANCES[idx];
     app.cfg.corner = app.cfg.corner.next();
     app.cfg.pos = None;
     app.pet.pos = corner_anchor(
@@ -239,18 +262,19 @@ unsafe fn cycle_corner() {
         app.work,
         (app.display_sprite.width, app.display_sprite.height),
     );
-    let _ = crate::config::save_config(&app.cfg);
+    persist_config();
 }
 
-unsafe fn cycle_size() {
-    let app = APP.as_mut().expect("app not initialized");
+unsafe fn cycle_size(hwnd: HWND) {
+    let idx = instance_index(hwnd);
+    let app = &mut INSTANCES[idx];
     app.cfg.scale = app.cfg.scale % 4 + 1;
     app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
     app.pet.size = (app.display_sprite.width, app.display_sprite.height);
     if app.cfg.pos.is_none() {
         app.pet.pos = corner_anchor(app.cfg.corner, app.work, app.pet.size);
     }
-    let _ = crate::config::save_config(&app.cfg);
+    persist_config();
 }
 
 unsafe extern "system" fn wndproc(
@@ -264,7 +288,8 @@ unsafe extern "system" fn wndproc(
         WM_LBUTTONDOWN => {
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor).is_ok() {
-                let app = APP.as_mut().expect("app not initialized");
+                let idx = instance_index(hwnd);
+                let app = &mut INSTANCES[idx];
                 app.press_pos = (cursor.x, cursor.y);
                 app.drag_offset = (cursor.x - app.pet.pos.0, cursor.y - app.pet.pos.1);
                 app.dragging = true;
@@ -272,7 +297,8 @@ unsafe extern "system" fn wndproc(
             let _ = SetCapture(hwnd);
         }
         WM_MOUSEMOVE => {
-            let app = APP.as_mut().expect("app not initialized");
+            let idx = instance_index(hwnd);
+            let app = &mut INSTANCES[idx];
             if app.dragging {
                 let mut cursor = POINT::default();
                 if GetCursorPos(&mut cursor).is_ok() {
@@ -285,7 +311,8 @@ unsafe extern "system" fn wndproc(
         }
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
-            let app = APP.as_mut().expect("app not initialized");
+            let idx = instance_index(hwnd);
+            let app = &mut INSTANCES[idx];
             app.dragging = false;
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor).is_ok() {
@@ -307,7 +334,7 @@ unsafe extern "system" fn wndproc(
                     app.pet.pos = new_pos;
                     if fixed {
                         app.cfg.pos = Some(new_pos);
-                        let _ = crate::config::save_config(&app.cfg);
+                        persist_config();
                     }
                     app.pet.spring.trigger_land();
                 }
@@ -317,8 +344,9 @@ unsafe extern "system" fn wndproc(
         WM_SETCURSOR => {
             let hit = (_lparam.0 & 0xFFFF) as u32;
             if hit == HTCLIENT {
-                let app = APP.as_ref().expect("app not initialized");
-                SetCursor(HCURSOR(app.cursor.hicon.0));
+                let idx = instance_index(hwnd);
+                let cursor = HCURSOR(INSTANCES[idx].cursor.hicon.0);
+                SetCursor(cursor);
                 return LRESULT(1);
             }
             return DefWindowProcW(hwnd, msg, wparam, _lparam);
@@ -326,8 +354,8 @@ unsafe extern "system" fn wndproc(
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as usize;
             match id {
-                ID_CYCLE_CORNER => cycle_corner(),
-                ID_CYCLE_SIZE => cycle_size(),
+                ID_CYCLE_CORNER => cycle_corner(hwnd),
+                ID_CYCLE_SIZE => cycle_size(hwnd),
                 ID_SETTINGS => show_settings(),
                 ID_QUIT => {
                     let _ = KillTimer(hwnd, 1);
@@ -337,22 +365,25 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_DESTROY => {
-            if let Some(app) = APP.take() {
-                app.cursor.destroy();
+            if let Some(idx) = INSTANCES.iter().position(|i| i.hwnd == hwnd) {
+                let inst = INSTANCES.swap_remove(idx);
+                inst.cursor.destroy();
             }
             let _ = KillTimer(hwnd, 1);
-            PostQuitMessage(0);
+            if INSTANCES.is_empty() {
+                PostQuitMessage(0);
+            }
         }
         _ => return DefWindowProcW(hwnd, msg, wparam, _lparam),
     }
     LRESULT(0)
 }
 
-pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
+pub fn run(config: DesklingConfig, base_sprite: Sprite, font: Font) -> ! {
     unsafe {
         let module = GetModuleHandleW(None).expect("GetModuleHandleW failed");
         let instance = HINSTANCE(module.0);
-        let class_name = utf16("QinggePetWindow");
+        let class_name = utf16("DesklingPetWindow");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
@@ -367,54 +398,63 @@ pub fn run(cfg: Config, base_sprite: Sprite, font: Font) -> ! {
         };
         let _ = RegisterClassW(&wc);
 
-        let display_sprite = scale_nearest(&base_sprite, cfg.scale);
-        let cursor = PetCursor::new(&base_sprite);
-        let work = work_area();
-        let works = all_work_areas();
-        let mut pet = new_pet(cfg.corner, work, (display_sprite.width, display_sprite.height));
-        pet.pos = resolve_start_pos(&cfg, &works, pet.size);
-        pet.anim_strength = cfg.anim_strength;
+        FONT = Some(font);
+        APP_CONFIG = Some(config.app.clone());
 
-        let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            PCWSTR(class_name.as_ptr()),
-            w!("晴歌"),
-            WS_POPUP,
-            0,
-            0,
-            display_sprite.width as i32,
-            display_sprite.height as i32,
-            None,
-            None,
-            instance,
-            None,
-        )
-        .expect("CreateWindowExW failed");
+        for pet_cfg in &config.pets {
+            let display_sprite = scale_nearest(&base_sprite, pet_cfg.scale);
+            let cursor = PetCursor::new(&base_sprite);
+            let work = work_area();
+            let works = all_work_areas();
+            let mut pet = new_pet(
+                pet_cfg.corner,
+                work,
+                (display_sprite.width, display_sprite.height),
+            );
+            pet.pos = resolve_start_pos(pet_cfg, &works, pet.size);
+            pet.anim_strength = pet_cfg.anim_strength;
 
-        let mut rng = Rng::new(0x9E37_79B9_7F4A_7C15);
-        let idle_interval = next_idle_interval(&mut rng);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                PCWSTR(class_name.as_ptr()),
+                w!("Deskling"),
+                WS_POPUP,
+                0,
+                0,
+                display_sprite.width as i32,
+                display_sprite.height as i32,
+                None,
+                None,
+                instance,
+                None,
+            )
+            .expect("CreateWindowExW failed");
 
-        APP = Some(App {
-            cfg,
-            font,
-            base_sprite,
-            display_sprite,
-            cursor,
-            pet,
-            rng,
-            work,
-            dragging: false,
-            drag_offset: (0, 0),
-            press_pos: (0, 0),
-            start: Instant::now(),
-            last_tick: Instant::now(),
-            idle_timer: 0.0,
-            idle_interval,
-            hidden: false,
-        });
+            let mut rng = Rng::new(0x9E37_79B9_7F4A_7C15);
+            let idle_interval = next_idle_interval(&mut rng);
 
-        let _ = SetTimer(hwnd, 1, 16, None);
-        let _ = ShowWindow(hwnd, SW_SHOWNA);
+            INSTANCES.push(PetInstance {
+                hwnd,
+                cfg: pet_cfg.clone(),
+                base_sprite: base_sprite.clone(),
+                display_sprite,
+                cursor,
+                pet,
+                rng,
+                work,
+                dragging: false,
+                drag_offset: (0, 0),
+                press_pos: (0, 0),
+                start: Instant::now(),
+                last_tick: Instant::now(),
+                idle_timer: 0.0,
+                idle_interval,
+                hidden: false,
+            });
+
+            let _ = SetTimer(hwnd, 1, 16, None);
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -504,27 +544,40 @@ unsafe fn all_work_areas() -> Vec<Rect> {
     }
 }
 
-pub(crate) fn current_config() -> Config {
-    unsafe { APP.as_ref().expect("app not initialized").cfg.clone() }
+pub(crate) fn current_config() -> DesklingConfig {
+    unsafe {
+        let app = APP_CONFIG
+            .as_ref()
+            .expect("app config not initialized")
+            .clone();
+        let pets = INSTANCES.iter().map(|i| i.cfg.clone()).collect();
+        DesklingConfig { app, pets }
+    }
 }
 
 pub(crate) fn pet_position() -> (i32, i32) {
-    unsafe { APP.as_ref().expect("app not initialized").pet.pos }
+    unsafe { INSTANCES[0].pet.pos }
 }
 
 pub(crate) fn show_settings() {
     crate::settings_win::show(current_config());
 }
 
-pub(crate) fn update_config(new: Config) {
+pub(crate) fn update_config(new: DesklingConfig) {
     unsafe {
-        let app = APP.as_mut().expect("app not initialized");
-        app.cfg = new;
-        app.display_sprite = scale_nearest(&app.base_sprite, app.cfg.scale);
-        app.pet.size = (app.display_sprite.width, app.display_sprite.height);
-        let works = all_work_areas();
-        app.pet.pos = resolve_start_pos(&app.cfg, &works, app.pet.size);
-        app.pet.anim_strength = app.cfg.anim_strength;
-        let _ = crate::config::save_config(&app.cfg);
+        if let Some(app) = APP_CONFIG.as_mut() {
+            app.auto_start = new.app.auto_start;
+        }
+        for (idx, pet_cfg) in new.pets.iter().enumerate() {
+            if let Some(inst) = INSTANCES.get_mut(idx) {
+                inst.cfg = pet_cfg.clone();
+                inst.display_sprite = scale_nearest(&inst.base_sprite, inst.cfg.scale);
+                inst.pet.size = (inst.display_sprite.width, inst.display_sprite.height);
+                let works = all_work_areas();
+                inst.pet.pos = resolve_start_pos(&inst.cfg, &works, inst.pet.size);
+                inst.pet.anim_strength = inst.cfg.anim_strength;
+            }
+        }
+        persist_config();
     }
 }
