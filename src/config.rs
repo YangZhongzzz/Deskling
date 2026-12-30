@@ -40,6 +40,10 @@ pub struct Config {
     pub anim_strength: f32,
     pub snap_to_corner: bool,
     pub hide_on_fullscreen: bool,
+    #[serde(default)]
+    pub pos: Option<(i32, i32)>,
+    #[serde(default)]
+    pub auto_start: bool,
 }
 
 pub fn default_config() -> Config {
@@ -55,6 +59,8 @@ pub fn default_config() -> Config {
         anim_strength: 1.0,
         snap_to_corner: true,
         hide_on_fullscreen: true,
+        pos: None,
+        auto_start: false,
     }
 }
 
@@ -140,6 +146,53 @@ mod tests {
         let loaded = load_config_from(&path);
         assert_eq!(loaded.lines, c.lines);
         assert_eq!(loaded.corner, c.corner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_defaults_pos_none_autostart_off() {
+        let c = default_config();
+        assert_eq!(c.pos, None);
+        assert!(!c.auto_start);
+    }
+
+    #[test]
+    fn old_config_without_new_fields_uses_defaults() {
+        let dir = std::env::temp_dir().join(format!("qingge-pet-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+scale = 3
+corner = "top_right"
+lines = ["好呀"]
+anim_strength = 0.5
+snap_to_corner = false
+hide_on_fullscreen = true
+"#,
+        )
+        .unwrap();
+        let c = load_config_from(&path);
+        assert_eq!(c.scale, 3);
+        assert_eq!(c.corner, Corner::TopRight);
+        assert_eq!(c.pos, None);
+        assert!(!c.auto_start);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn roundtrip_pos_and_autostart() {
+        let dir = std::env::temp_dir().join(format!("qingge-pet-rt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut c = default_config();
+        c.pos = Some((120, 300));
+        c.auto_start = true;
+        save_config_to(&c, &path).unwrap();
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.pos, Some((120, 300)));
+        assert!(loaded.auto_start);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
