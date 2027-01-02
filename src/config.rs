@@ -103,6 +103,8 @@ pub struct PetConfig {
     pub snap_to_corner: bool,
     #[serde(default = "default_true")]
     pub hide_on_fullscreen: bool,
+    #[serde(default = "default_true")]
+    pub idle_actions: bool,
 }
 
 pub fn default_pet_config() -> PetConfig {
@@ -117,6 +119,7 @@ pub fn default_pet_config() -> PetConfig {
         anim_strength: default_anim_strength(),
         snap_to_corner: true,
         hide_on_fullscreen: true,
+        idle_actions: true,
     }
 }
 

@@ -29,21 +29,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, IsIconic,
     IsWindowVisible, KillTimer, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, ShowWindow,
     SystemParametersInfoW, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW,
-    CS_VREDRAW, HCURSOR, HTCLIENT, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA,
-    SW_HIDE, SW_SHOW, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RIGHTBUTTON, ULW_ALPHA,
-    WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    CS_VREDRAW, HCURSOR, HTCLIENT, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND, WM_DESTROY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::action::ActionKind;
 use crate::anim::{next_idle_interval, Rng};
 use crate::bubble;
 use crate::config::{AppConfig, DesklingConfig, PetConfig};
 use crate::cursor::PetCursor;
-use crate::frame::{compose_frame, Frame};
+use crate::frame::{compose_frame_ex, Frame};
 use crate::fullscreen::should_hide_for_foreground;
 use crate::geom::Rect;
-use crate::pet::{corner_anchor, is_click, new_pet, release_pos, resolve_start_pos, Pet, State};
+use crate::pet::{corner_anchor, is_click, new_pet, resolve_start_pos, Pet, State};
 use crate::settings::PetChange;
 use crate::sprite::{encode_png_data_url, scale_nearest, Sprite};
 
@@ -51,6 +53,13 @@ const ID_CYCLE_CORNER: usize = 1;
 const ID_CYCLE_SIZE: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_SETTINGS: usize = 4;
+const ID_ACT_BIG_JUMP: usize = 10;
+const ID_ACT_SPIN: usize = 11;
+const ID_ACT_SING_DANCE: usize = 12;
+const ID_ACT_CUDDLE: usize = 13;
+const ID_ACT_DUCK: usize = 14;
+const ID_ACT_SLEEP_TOGGLE: usize = 15;
+const ID_ACT_SPEAK: usize = 16;
 
 
 struct PetInstance {
@@ -69,6 +78,7 @@ struct PetInstance {
     last_tick: Instant,
     idle_timer: f32,
     idle_interval: f32,
+    last_hover: Option<Instant>,
     hidden: bool,
 }
 
@@ -99,11 +109,20 @@ unsafe fn render(hwnd: HWND) {
     app.last_tick = now;
     let time = now.duration_since(app.start).as_secs_f32();
 
+    if !app.dragging {
+        if let Some(last) = app.last_hover {
+            if now.duration_since(last).as_secs_f32() > 0.22 {
+                app.pet.on_hover_leave();
+                app.last_hover = None;
+            }
+        }
+    }
+
     let params = app.pet.update(dt, time);
-    if app.pet.state == State::Idle {
+    if app.pet.state == State::Idle && !app.pet.is_sleeping() {
         app.idle_timer += dt;
         if app.idle_timer >= app.idle_interval {
-            app.pet.spring.trigger_land();
+            app.pet.trigger_idle_action(&mut app.rng);
             app.idle_timer = 0.0;
             app.idle_interval = next_idle_interval(&mut app.rng);
         }
@@ -115,17 +134,17 @@ unsafe fn render(hwnd: HWND) {
             let font = FONT.as_ref().expect("font not initialized");
             bubble::render_bubble(line, font, app.cfg.scale)
         });
-    let frame = compose_frame(
+    let frame = compose_frame_ex(
         &app.display_sprite,
         bubble.as_ref(),
-        params.scales.0,
-        params.scales.1,
+        params.transform,
+        &params.particles,
+        app.cfg.scale,
     );
 
     let (pet_x, pet_y) = app.pet.pos;
-    let bubble_h = bubble.as_ref().map(|b| b.height).unwrap_or(0);
-    let win_x = pet_x - ((frame.width - app.display_sprite.width) / 2) as i32;
-    let win_y = pet_y - bubble_h as i32;
+    let win_x = pet_x - frame.anchor_x as i32;
+    let win_y = pet_y - frame.anchor_y as i32;
 
     let should_hide = if app.cfg.hide_on_fullscreen {
         is_foreground_fullscreen_on_pet_monitor(hwnd)
@@ -213,17 +232,54 @@ unsafe fn blit(hwnd: HWND, frame: &Frame, x: i32, y: i32) {
 }
 
 unsafe fn show_menu(hwnd: HWND) {
+    let idx = instance_index(hwnd);
+    let sleeping = INSTANCES[idx].pet.is_sleeping();
+
     let menu = CreatePopupMenu().expect("CreatePopupMenu failed");
+    let actions_menu = CreatePopupMenu().expect("CreatePopupMenu failed");
+    let action_items = [
+        (ID_ACT_BIG_JUMP, "跳一跳"),
+        (ID_ACT_SPIN, "开心转圈"),
+        (ID_ACT_SING_DANCE, "唱歌跳舞"),
+        (ID_ACT_CUDDLE, "摸摸头"),
+        (ID_ACT_DUCK, "缩成一团"),
+        (ID_ACT_SPEAK, "说句话"),
+    ];
+    for (id, label) in action_items {
+        let v = utf16(label);
+        let _ = AppendMenuW(actions_menu, MF_STRING, id, PCWSTR(v.as_ptr()));
+    }
+    let _ = AppendMenuW(actions_menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let sleep_label = utf16(if sleeping { "叫醒它" } else { "打个小盹" });
+    let _ = AppendMenuW(
+        actions_menu,
+        MF_STRING,
+        ID_ACT_SLEEP_TOGGLE,
+        PCWSTR(sleep_label.as_ptr()),
+    );
+
+    let actions_title = utf16("互动动作");
+    let _ = AppendMenuW(
+        menu,
+        MF_POPUP,
+        actions_menu.0 as usize,
+        PCWSTR(actions_title.as_ptr()),
+    );
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+
     let labels = [
         (ID_CYCLE_CORNER, "切换角落"),
         (ID_CYCLE_SIZE, "切换大小"),
         (ID_SETTINGS, "设置"),
-        (ID_QUIT, "退出"),
     ];
     for (id, label) in labels {
         let v = utf16(label);
         let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(v.as_ptr()));
     }
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let quit_label = utf16("退出");
+    let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, PCWSTR(quit_label.as_ptr()));
+
     let mut cursor = POINT::default();
     if GetCursorPos(&mut cursor).is_ok() {
         let _ = TrackPopupMenu(
@@ -279,22 +335,35 @@ unsafe extern "system" fn wndproc(
             if GetCursorPos(&mut cursor).is_ok() {
                 let idx = instance_index(hwnd);
                 let app = &mut INSTANCES[idx];
+                let time = app.start.elapsed().as_secs_f32();
                 app.press_pos = (cursor.x, cursor.y);
                 app.drag_offset = (cursor.x - app.pet.pos.0, cursor.y - app.pet.pos.1);
                 app.dragging = true;
+                app.last_hover = None;
+                app.pet.on_drag_start(app.pet.pos, time);
             }
             let _ = SetCapture(hwnd);
         }
         WM_MOUSEMOVE => {
             let idx = instance_index(hwnd);
             let app = &mut INSTANCES[idx];
-            if app.dragging {
-                let mut cursor = POINT::default();
-                if GetCursorPos(&mut cursor).is_ok() {
-                    app.pet.on_drag_to((
+            let mut cursor = POINT::default();
+            if GetCursorPos(&mut cursor).is_ok() {
+                let time = app.start.elapsed().as_secs_f32();
+                if app.dragging {
+                    let new_pos = (
                         cursor.x - app.drag_offset.0,
                         cursor.y - app.drag_offset.1,
-                    ));
+                    );
+                    app.pet.on_drag_move(new_pos, time);
+                } else {
+                    let w = app.pet.size.0.max(1) as f32;
+                    let h = app.pet.size.1.max(1) as f32;
+                    let norm_x = (((cursor.x - app.pet.pos.0) as f32 / w) * 2.0 - 1.0)
+                        .clamp(-1.0, 1.0);
+                    let norm_y = ((cursor.y - app.pet.pos.1) as f32 / h).clamp(0.0, 1.0);
+                    app.pet.on_hover_move(norm_x, norm_y, time, &mut app.rng);
+                    app.last_hover = Some(Instant::now());
                 }
             }
         }
@@ -305,30 +374,39 @@ unsafe extern "system" fn wndproc(
             app.dragging = false;
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor).is_ok() {
+                let time = app.start.elapsed().as_secs_f32();
                 let dx = (cursor.x - app.press_pos.0) as f32;
                 let dy = (cursor.y - app.press_pos.1) as f32;
                 let dist = (dx * dx + dy * dy).sqrt();
                 if is_click(dist) {
                     let lines = app.cfg.lines.clone();
-                    app.pet.on_click(&mut app.rng, &lines);
+                    app.pet.on_click_at(time, &mut app.rng, &lines);
                 } else {
                     let fixed = app.cfg.pos.is_some();
-                    let new_pos = release_pos(
-                        app.pet.pos,
-                        app.pet.size,
+                    let new_pos = app.pet.on_release_smooth(
                         app.work,
                         app.cfg.snap_to_corner,
                         fixed,
+                        &mut app.rng,
                     );
-                    app.pet.pos = new_pos;
                     if fixed {
                         app.cfg.pos = Some(new_pos);
                         persist_config();
                         crate::settings_win::refresh_options(hwnd);
                     }
-                    app.pet.spring.trigger_land();
                 }
             }
+        }
+        WM_MBUTTONUP => {
+            let idx = instance_index(hwnd);
+            let app = &mut INSTANCES[idx];
+            app.pet.on_middle_click(&mut app.rng);
+        }
+        WM_MOUSEWHEEL => {
+            let idx = instance_index(hwnd);
+            let app = &mut INSTANCES[idx];
+            let delta = ((wparam.0 >> 16) as u16) as i16 as i32;
+            app.pet.on_wheel(delta, &mut app.rng);
         }
         WM_RBUTTONUP => show_menu(hwnd),
         WM_SETCURSOR => {
@@ -347,6 +425,22 @@ unsafe extern "system" fn wndproc(
                 ID_CYCLE_CORNER => cycle_corner(hwnd),
                 ID_CYCLE_SIZE => cycle_size(hwnd),
                 ID_SETTINGS => crate::settings_win::show(hwnd),
+                ID_ACT_BIG_JUMP => trigger_action(hwnd, ActionKind::BigJump),
+                ID_ACT_SPIN => trigger_action(hwnd, ActionKind::Spin),
+                ID_ACT_SING_DANCE => trigger_action(hwnd, ActionKind::SingDance),
+                ID_ACT_CUDDLE => trigger_action(hwnd, ActionKind::Cuddle),
+                ID_ACT_DUCK => trigger_action(hwnd, ActionKind::Duck),
+                ID_ACT_SLEEP_TOGGLE => {
+                    let idx = instance_index(hwnd);
+                    let app = &mut INSTANCES[idx];
+                    app.pet.toggle_sleep(&mut app.rng);
+                }
+                ID_ACT_SPEAK => {
+                    let idx = instance_index(hwnd);
+                    let app = &mut INSTANCES[idx];
+                    let lines = app.cfg.lines.clone();
+                    app.pet.on_click(&mut app.rng, &lines);
+                }
                 ID_QUIT => {
                     let _ = KillTimer(hwnd, 1);
                     PostQuitMessage(0);
@@ -405,6 +499,7 @@ pub fn run(config: DesklingConfig, base_sprite: Sprite, font: Font) -> ! {
             );
             pet.pos = resolve_start_pos(pet_cfg, &works, pet.size);
             pet.anim_strength = pet_cfg.anim_strength;
+            pet.idle_actions = pet_cfg.idle_actions;
 
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -441,6 +536,7 @@ pub fn run(config: DesklingConfig, base_sprite: Sprite, font: Font) -> ! {
                 last_tick: Instant::now(),
                 idle_timer: 0.0,
                 idle_interval,
+                last_hover: None,
                 hidden: false,
             });
 
@@ -605,6 +701,7 @@ pub(crate) fn update_pet(hwnd: HWND, change: PetChange) -> Result<PetConfig, Str
             inst.pet.pos = corner_anchor(next.corner, inst.work, inst.pet.size);
         }
         inst.pet.anim_strength = next.anim_strength;
+        inst.pet.idle_actions = next.idle_actions;
         inst.cfg = next.clone();
     }
     Ok(next.clone())
@@ -679,6 +776,18 @@ pub(crate) fn poke_pet(hwnd: HWND) {
     unsafe {
         if let Some(inst) = INSTANCES.iter_mut().find(|inst| inst.hwnd == hwnd) {
             inst.pet.hop();
+        }
+    }
+}
+
+pub(crate) fn trigger_action(hwnd: HWND, action: ActionKind) {
+    unsafe {
+        if let Some(inst) = INSTANCES.iter_mut().find(|inst| inst.hwnd == hwnd) {
+            if action == ActionKind::Sleepy {
+                inst.pet.toggle_sleep(&mut inst.rng);
+            } else {
+                inst.pet.trigger_action(action, &mut inst.rng);
+            }
         }
     }
 }

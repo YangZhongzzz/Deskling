@@ -27,6 +27,7 @@
       anim_strength: 1.0,
       snap_to_corner: true,
       hide_on_fullscreen: true,
+      idle_actions: true,
     },
     auto_start: false,
     avatar_data_url: "",
@@ -77,6 +78,13 @@
       case "set_hide_on_fullscreen":
         p.hide_on_fullscreen = Boolean(action.enabled);
         applyState(structuredClone(mockState));
+        break;
+      case "set_idle_actions":
+        p.idle_actions = Boolean(action.enabled);
+        applyState(structuredClone(mockState));
+        break;
+      case "trigger_action":
+        showToast("info", `${p.name} 正在表演动作：${action.action}`);
         break;
       case "add_line":
         if (action.text && action.text.trim()) p.lines.push(action.text.trim().slice(0, 511));
@@ -235,6 +243,7 @@
 
     $("snapToggle").checked = Boolean(pet.snap_to_corner);
     $("fullscreenToggle").checked = Boolean(pet.hide_on_fullscreen);
+    $("idleActionsToggle").checked = pet.idle_actions !== false;
     $("autoStartToggle").checked = Boolean(snapshot.auto_start);
 
     renderLines(pet.lines || []);
@@ -354,8 +363,21 @@
   $("fullscreenToggle").addEventListener("change", (e) => {
     send({ type: "set_hide_on_fullscreen", enabled: e.target.checked });
   });
+  $("idleActionsToggle").addEventListener("change", (e) => {
+    send({ type: "set_idle_actions", enabled: e.target.checked });
+  });
   $("autoStartToggle").addEventListener("change", (e) => {
     send({ type: "set_auto_start", enabled: e.target.checked });
+  });
+
+  // Interactive actions showcase buttons
+  document.querySelectorAll("#actionGrid .action-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      btn.classList.remove("triggered");
+      void btn.offsetWidth;
+      btn.classList.add("triggered");
+      send({ type: "trigger_action", action: btn.dataset.action });
+    });
   });
 
   // Lines management

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::action::ActionKind;
 use crate::config::{default_lines, Corner, PetConfig};
 
 pub const LINE_MAX_CHARS: usize = 511;
@@ -31,6 +32,7 @@ pub enum PetChange {
     RememberPosition,
     Snap(bool),
     HideOnFullscreen(bool),
+    IdleActions(bool),
     AddLine(String),
     RemoveLine(usize),
     ResetLines,
@@ -53,6 +55,7 @@ impl PetChange {
             Self::RememberPosition => pet.pos = Some(position),
             Self::Snap(enabled) => pet.snap_to_corner = enabled,
             Self::HideOnFullscreen(enabled) => pet.hide_on_fullscreen = enabled,
+            Self::IdleActions(enabled) => pet.idle_actions = enabled,
             Self::AddLine(text) => add_line(&mut pet.lines, &text),
             Self::RemoveLine(index) => remove_line(&mut pet.lines, index),
             Self::ResetLines => pet.lines = default_lines(),
@@ -90,11 +93,13 @@ pub enum SettingsAction {
     RememberPosition,
     SetSnap { enabled: bool },
     SetHideOnFullscreen { enabled: bool },
+    SetIdleActions { enabled: bool },
     AddLine { text: String },
     RemoveLine { index: usize },
     ResetLines,
     PreviewLine { text: String },
     PokePet,
+    TriggerAction { action: ActionKind },
     SetAutoStart { enabled: bool },
     OpenConfigDir,
     QuitApp,
@@ -208,6 +213,8 @@ mod tests {
         assert!(!pet.snap_to_corner);
         PetChange::HideOnFullscreen(false).apply(&mut pet, (0, 0));
         assert!(!pet.hide_on_fullscreen);
+        PetChange::IdleActions(false).apply(&mut pet, (0, 0));
+        assert!(!pet.idle_actions);
     }
 
     #[test]
@@ -227,5 +234,18 @@ mod tests {
         let d: SettingsAction =
             serde_json::from_str(r#"{"type":"rename","name":"小晴"}"#).unwrap();
         assert_eq!(d, SettingsAction::Rename { name: "小晴".into() });
+
+        let e: SettingsAction =
+            serde_json::from_str(r#"{"type":"trigger_action","action":"sing_dance"}"#).unwrap();
+        assert_eq!(
+            e,
+            SettingsAction::TriggerAction {
+                action: ActionKind::SingDance
+            }
+        );
+
+        let f: SettingsAction =
+            serde_json::from_str(r#"{"type":"set_idle_actions","enabled":false}"#).unwrap();
+        assert_eq!(f, SettingsAction::SetIdleActions { enabled: false });
     }
 }

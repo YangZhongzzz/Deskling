@@ -186,6 +186,9 @@ fn handle_web_action(raw_json: &str) {
         SettingsAction::PokePet => {
             window::poke_pet(pet);
         }
+        SettingsAction::TriggerAction { action } => {
+            window::trigger_action(pet, action);
+        }
         SettingsAction::SetAutoStart { enabled } => {
             if let Err(error) = window::set_auto_start(enabled) {
                 push_toast("error", format!("开机自启设置失败：{error}"));
@@ -212,6 +215,7 @@ fn handle_web_action(raw_json: &str) {
                 SettingsAction::SetHideOnFullscreen { enabled } => {
                     PetChange::HideOnFullscreen(enabled)
                 }
+                SettingsAction::SetIdleActions { enabled } => PetChange::IdleActions(enabled),
                 SettingsAction::AddLine { text } => PetChange::AddLine(text),
                 SettingsAction::RemoveLine { index } => PetChange::RemoveLine(index),
                 SettingsAction::ResetLines => PetChange::ResetLines,

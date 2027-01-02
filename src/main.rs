@@ -1,11 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod action;
 mod anim;
 mod autostart;
 mod bubble;
 mod config;
 mod frame;
 mod fullscreen;
+mod fx;
 mod geom;
 mod pet;
 mod settings;
