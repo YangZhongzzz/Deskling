@@ -11,19 +11,27 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
-    GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    AC_SRC_ALPHA, DIB_RGB_COLORS, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
+    GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BLENDFUNCTION, AC_SRC_ALPHA, DIB_RGB_COLORS, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer,
-    PostQuitMessage, RegisterClassW, SetCursor, SetTimer, ShowWindow, SystemParametersInfoW,
-    TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HCURSOR,
-    HTCLIENT, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SW_SHOWNA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RIGHTBUTTON, ULW_ALPHA, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR,
+    GetClassNameW, GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetMessageW,
+    GetShellWindow, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, KillTimer, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, ShowWindow,
+    SystemParametersInfoW, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW,
+    CS_VREDRAW, HCURSOR, HTCLIENT, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA,
+    SW_HIDE, SW_SHOW, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RIGHTBUTTON, ULW_ALPHA,
+    WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR,
     WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
 };
@@ -33,11 +41,11 @@ use crate::bubble;
 use crate::config::{AppConfig, DesklingConfig, PetConfig};
 use crate::cursor::PetCursor;
 use crate::frame::{compose_frame, Frame};
-use crate::fullscreen::is_covering_fullscreen;
+use crate::fullscreen::should_hide_for_foreground;
 use crate::geom::Rect;
 use crate::pet::{corner_anchor, is_click, new_pet, release_pos, resolve_start_pos, Pet, State};
 use crate::settings::PetChange;
-use crate::sprite::{scale_nearest, Sprite};
+use crate::sprite::{encode_png_data_url, scale_nearest, Sprite};
 
 const ID_CYCLE_CORNER: usize = 1;
 const ID_CYCLE_SIZE: usize = 2;
@@ -120,24 +128,7 @@ unsafe fn render(hwnd: HWND) {
     let win_y = pet_y - bubble_h as i32;
 
     let should_hide = if app.cfg.hide_on_fullscreen {
-        let mon = Rect {
-            x: 0,
-            y: 0,
-            w: GetSystemMetrics(SM_CXSCREEN),
-            h: GetSystemMetrics(SM_CYSCREEN),
-        };
-        let mut wr = RECT::default();
-        if GetWindowRect(GetForegroundWindow(), &mut wr).is_ok() {
-            let win = Rect {
-                x: wr.left,
-                y: wr.top,
-                w: wr.right - wr.left,
-                h: wr.bottom - wr.top,
-            };
-            is_covering_fullscreen(win, mon)
-        } else {
-            false
-        }
+        is_foreground_fullscreen_on_pet_monitor(hwnd)
     } else {
         false
     };
@@ -333,6 +324,7 @@ unsafe extern "system" fn wndproc(
                     if fixed {
                         app.cfg.pos = Some(new_pos);
                         persist_config();
+                        crate::settings_win::refresh_options(hwnd);
                     }
                     app.pet.spring.trigger_land();
                 }
@@ -379,6 +371,8 @@ unsafe extern "system" fn wndproc(
 
 pub fn run(config: DesklingConfig, base_sprite: Sprite, font: Font) -> ! {
     unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let module = GetModuleHandleW(None).expect("GetModuleHandleW failed");
         let instance = HINSTANCE(module.0);
         let class_name = utf16("DesklingPetWindow");
@@ -614,4 +608,111 @@ pub(crate) fn update_pet(hwnd: HWND, change: PetChange) -> Result<PetConfig, Str
         inst.cfg = next.clone();
     }
     Ok(next.clone())
+}
+
+unsafe fn is_foreground_fullscreen_on_pet_monitor(pet_hwnd: HWND) -> bool {
+    let fg = GetForegroundWindow();
+    if fg.0.is_null() || fg == GetDesktopWindow() || fg == GetShellWindow() {
+        return false;
+    }
+    if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+        return false;
+    }
+
+    let mut fg_pid = 0u32;
+    GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+    let same_process = fg_pid == GetCurrentProcessId();
+
+    let mut class_buf = [0u16; 128];
+    let class_len = GetClassNameW(fg, &mut class_buf) as usize;
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
+
+    let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    let pet_mon = MonitorFromWindow(pet_hwnd, MONITOR_DEFAULTTONEAREST);
+    let same_monitor = fg_mon == pet_mon;
+
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !GetMonitorInfoW(fg_mon, &mut mi).as_bool() {
+        return false;
+    }
+    let mon = Rect {
+        x: mi.rcMonitor.left,
+        y: mi.rcMonitor.top,
+        w: mi.rcMonitor.right - mi.rcMonitor.left,
+        h: mi.rcMonitor.bottom - mi.rcMonitor.top,
+    };
+
+    let mut wr = RECT::default();
+    if GetWindowRect(fg, &mut wr).is_err() {
+        return false;
+    }
+    let win = Rect {
+        x: wr.left,
+        y: wr.top,
+        w: wr.right - wr.left,
+        h: wr.bottom - wr.top,
+    };
+
+    should_hide_for_foreground(&class_name, same_process, same_monitor, win, mon)
+}
+
+pub(crate) fn preview_animation(hwnd: HWND, value: f32) {
+    unsafe {
+        if let Some(inst) = INSTANCES.iter_mut().find(|inst| inst.hwnd == hwnd) {
+            inst.pet.anim_strength = value.clamp(0.0, 2.0);
+        }
+    }
+}
+
+pub(crate) fn preview_line(hwnd: HWND, text: String) {
+    unsafe {
+        if let Some(inst) = INSTANCES.iter_mut().find(|inst| inst.hwnd == hwnd) {
+            inst.pet.speak(text);
+        }
+    }
+}
+
+pub(crate) fn poke_pet(hwnd: HWND) {
+    unsafe {
+        if let Some(inst) = INSTANCES.iter_mut().find(|inst| inst.hwnd == hwnd) {
+            inst.pet.hop();
+        }
+    }
+}
+
+pub(crate) fn pet_avatar_data_url(hwnd: HWND) -> String {
+    unsafe {
+        INSTANCES
+            .iter()
+            .find(|inst| inst.hwnd == hwnd)
+            .map(|inst| encode_png_data_url(&inst.base_sprite))
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) fn open_config_dir() -> Result<(), String> {
+    let path = crate::config::config_path();
+    let dir = path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let wide_dir = utf16(&dir.to_string_lossy());
+    unsafe {
+        let res = ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(wide_dir.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOW,
+        );
+        if (res.0 as isize) <= 32 {
+            return Err("无法打开配置目录。".to_string());
+        }
+    }
+    Ok(())
 }

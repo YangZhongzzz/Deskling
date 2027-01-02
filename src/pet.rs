@@ -110,10 +110,25 @@ impl Pet {
         } else {
             lines[(rng.next_u32() as usize) % lines.len()].clone()
         };
-        self.bubble_line = Some(line);
+        self.speak(line);
+    }
+
+    pub fn speak(&mut self, line: String) {
+        let trimmed = line.trim();
+        let text = if trimmed.is_empty() {
+            "……".to_string()
+        } else {
+            trimmed.to_string()
+        };
+        self.bubble_line = Some(text);
         self.bubble_elapsed = 0.0;
         self.state = State::Clicked;
         self.spring.trigger_land();
+    }
+
+    #[allow(dead_code)]
+    pub fn hop(&mut self) {
+        self.spring.trigger_hop();
     }
 
     pub fn on_drag_to(&mut self, pos: (i32, i32)) {

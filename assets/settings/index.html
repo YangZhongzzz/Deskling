@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deskling 设置</title>
+  <style>/*__DESKLING_CSS__*/</style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="pet-card">
+        <button class="avatar-btn" id="avatarBtn" type="button" title="戳一戳桌宠">
+          <span class="avatar-ring"></span>
+          <span class="sparkle sparkle-1" aria-hidden="true">✦</span>
+          <span class="sparkle sparkle-2" aria-hidden="true">✧</span>
+          <img id="petAvatar" class="avatar-img" alt="桌宠头像" />
+        </button>
+
+        <div class="pet-name-row" id="petNameDisplay">
+          <span class="pet-name-text" id="petNameText">晴歌</span>
+          <button class="icon-mini-btn" id="editNameBtn" type="button" title="修改昵称" aria-label="修改昵称">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+            </svg>
+          </button>
+        </div>
+
+        <form class="pet-name-form hidden" id="petNameForm">
+          <input
+            type="text"
+            id="petNameInput"
+            class="pet-name-input"
+            maxlength="24"
+            placeholder="输入昵称"
+            aria-label="宠物昵称"
+          />
+          <button class="name-confirm-btn" type="submit" title="保存昵称">✓</button>
+        </form>
+
+        <div class="pet-status-pill" id="petStatusPill">2× · 右下角</div>
+      </div>
+
+      <nav class="nav-menu" aria-label="设置分类">
+        <button class="nav-item active" data-tab="appearance" type="button">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z" />
+              <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+            </svg>
+          </span>
+          <span class="nav-label">外观与位置</span>
+        </button>
+
+        <button class="nav-item" data-tab="lines" type="button">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+            </svg>
+          </span>
+          <span class="nav-label">台词互动</span>
+          <span class="nav-badge" id="linesCountBadge">4</span>
+        </button>
+
+        <button class="nav-item" data-tab="general" type="button">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </span>
+          <span class="nav-label">通用设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="quit-btn" id="quitBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span>退出 Deskling</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- Tab 1: 外观与位置 -->
+      <section class="tab-panel active" id="tab-appearance">
+        <header class="page-header">
+          <h1>外观与位置</h1>
+          <p>调整桌宠体型、呼吸动效与桌面停靠习惯，所有更改即时生效</p>
+        </header>
+
+        <div class="card">
+          <div class="card-title">
+            <span class="title-dot dot-blue"></span>
+            形象与动效
+          </div>
+
+          <div class="setting-block">
+            <div class="setting-row-header">
+              <div>
+                <div class="setting-label">缩放大小</div>
+                <div class="setting-desc">按像素整数倍缩放，保持清晰边缘</div>
+              </div>
+            </div>
+            <div class="segmented" id="scaleGroup" role="radiogroup" aria-label="缩放大小">
+              <button class="seg-btn" data-scale="1" type="button">
+                <span class="seg-main">1×</span>
+                <span class="seg-sub">128px</span>
+              </button>
+              <button class="seg-btn active" data-scale="2" type="button">
+                <span class="seg-main">2×</span>
+                <span class="seg-sub">256px</span>
+              </button>
+              <button class="seg-btn" data-scale="3" type="button">
+                <span class="seg-main">3×</span>
+                <span class="seg-sub">384px</span>
+              </button>
+              <button class="seg-btn" data-scale="4" type="button">
+                <span class="seg-main">4×</span>
+                <span class="seg-sub">512px</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="setting-block">
+            <div class="setting-row-header">
+              <div>
+                <div class="setting-label">动画强度</div>
+                <div class="setting-desc">控制呼吸起伏与弹跳幅度，拖至 0 为完全静止</div>
+              </div>
+              <div class="slider-meta">
+                <span class="value-chip" id="animValueChip">1.00×</span>
+                <button class="ghost-mini-btn" id="animResetBtn" type="button">恢复 1.0×</button>
+              </div>
+            </div>
+            <div class="slider-wrap">
+              <input
+                type="range"
+                id="animSlider"
+                class="range-slider"
+                min="0"
+                max="2"
+                step="0.01"
+                value="1"
+              />
+              <div class="slider-ticks">
+                <span>静止 0.0</span>
+                <span>标准 1.0</span>
+                <span>活泼 2.0</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span class="title-dot dot-gold"></span>
+            停靠与行为
+          </div>
+
+          <div class="corner-layout">
+            <div class="mini-screen" aria-label="屏幕四角选择器">
+              <div class="mini-screen-glow"></div>
+              <button class="corner-dot corner-tl" data-corner="top_left" type="button" title="停靠左上角">
+                <span>左上</span>
+              </button>
+              <button class="corner-dot corner-tr" data-corner="top_right" type="button" title="停靠右上角">
+                <span>右上</span>
+              </button>
+              <div class="mini-screen-center" id="miniScreenStatus">停靠角落</div>
+              <button class="corner-dot corner-bl" data-corner="bottom_left" type="button" title="停靠左下角">
+                <span>左下</span>
+              </button>
+              <button class="corner-dot corner-br" data-corner="bottom_right" type="button" title="停靠右下角">
+                <span>右下</span>
+              </button>
+              <div class="mini-taskbar"></div>
+            </div>
+
+            <div class="corner-info">
+              <div class="setting-label">停靠位置</div>
+              <div class="position-summary" id="positionSummary">当前停靠在右下角</div>
+              <div class="corner-actions">
+                <button class="soft-btn" id="rememberPosBtn" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  <span id="rememberPosText">记住当前位置</span>
+                </button>
+              </div>
+              <div class="setting-desc">拖动桌宠到心仪位置后点击记住；点选左侧任意角落可恢复角落停靠。</div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row" for="snapToggle">
+            <div>
+              <div class="setting-label">松手时吸附到角落</div>
+              <div class="setting-desc">未固定位置时，拖动松手后自动吸附回最近的屏幕角落</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="snapToggle" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row" for="fullscreenToggle">
+            <div>
+              <div class="setting-label">全屏时自动隐藏</div>
+              <div class="setting-desc">进入全屏游戏或视频时自动暂隐，退出后恢复（点击桌面不会隐藏）</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="fullscreenToggle" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Tab 2: 台词互动 -->
+      <section class="tab-panel" id="tab-lines">
+        <header class="page-header">
+          <h1>台词互动</h1>
+          <p>左键点击桌宠时会随机冒出一句台词，点「试说」可立刻预览气泡效果</p>
+        </header>
+
+        <div class="card card-lines">
+          <div class="card-header-bar">
+            <div class="card-title no-margin">
+              <span class="title-dot dot-gold"></span>
+              气泡台词库
+              <span class="count-pill" id="linesHeaderCount">4 条</span>
+            </div>
+            <button class="ghost-mini-btn" id="resetLinesBtn" type="button">
+              恢复默认
+            </button>
+          </div>
+
+          <form class="add-line-form" id="addLineForm">
+            <input
+              type="text"
+              id="newLineInput"
+              class="text-input"
+              maxlength="511"
+              placeholder="输入一句想让桌宠说的话，按 Enter 添加…"
+              autocomplete="off"
+            />
+            <button class="primary-btn" id="addLineBtn" type="submit">添加</button>
+          </form>
+
+          <div class="lines-list" id="linesList"></div>
+        </div>
+      </section>
+
+      <!-- Tab 3: 通用设置 -->
+      <section class="tab-panel" id="tab-general">
+        <header class="page-header">
+          <h1>通用设置</h1>
+          <p>管理 Deskling 的启动方式与本地配置文件</p>
+        </header>
+
+        <div class="card">
+          <div class="card-title">
+            <span class="title-dot dot-blue"></span>
+            系统集成
+          </div>
+
+          <label class="toggle-row" for="autoStartToggle">
+            <div>
+              <div class="setting-label">开机自动启动</div>
+              <div class="setting-desc">登录 Windows 后自动在桌面角落唤醒桌宠</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="autoStartToggle" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span class="title-dot dot-gold"></span>
+            配置与关于
+          </div>
+
+          <div class="config-path-row">
+            <div class="config-path-meta">
+              <div class="setting-label">配置文件</div>
+              <div class="path-code" id="configPathText">%APPDATA%\Deskling\config.toml</div>
+            </div>
+            <button class="soft-btn" id="openConfigDirBtn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>打开目录</span>
+            </button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="about-row">
+            <div>
+              <div class="about-brand">
+                <span class="brand-name">Deskling</span>
+                <span class="version-pill" id="versionPill">v0.1.0</span>
+              </div>
+              <div class="setting-desc">住在 Windows 桌面角落的像素风治愈系桌宠</div>
+            </div>
+            <div class="star-emblem" aria-hidden="true">✦</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 退出确认浮层 -->
+  <div class="modal-backdrop hidden" id="quitModal" role="dialog" aria-modal="true" aria-labelledby="quitModalTitle">
+    <div class="modal-card">
+      <div class="modal-icon">✦</div>
+      <h2 id="quitModalTitle">确定要退出 Deskling 吗？</h2>
+      <p>退出后桌宠将暂时离开桌面，下次运行程序会按当前配置重新出现。</p>
+      <div class="modal-actions">
+        <button class="soft-btn" id="cancelQuitBtn" type="button">再陪一会儿</button>
+        <button class="danger-btn" id="confirmQuitBtn" type="button">退出程序</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script>/*__DESKLING_JS__*/</script>
+</body>
+</html>

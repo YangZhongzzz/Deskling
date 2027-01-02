@@ -1,285 +1,263 @@
-use std::cell::Cell;
+#![cfg(windows)]
 
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, SIZE, WPARAM};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::Once;
+
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Controller2,
+    COREWEBVIEW2_COLOR, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+};
+use webview2_com::{
+    take_pwstr, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, WebMessageReceivedEventHandler,
+};
+use windows::core::{w, Interface, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
 use windows::Win32::Graphics::Gdi::{
-    GetDC, GetTextExtentPoint32W, InvalidateRect, ReleaseDC, SelectObject, HGDIOBJ,
+    CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{
-    CheckDlgButton, CheckRadioButton, InitCommonControlsEx, IsDlgButtonChecked, BST_CHECKED,
-    BST_UNCHECKED, EM_SETLIMITTEXT, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETLINESIZE,
-    TBM_SETPAGESIZE, TBM_SETPOS, TBM_SETRANGEMAX, TB_ENDTRACK,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::System::WinRT::EventRegistrationToken;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateDialogParamW, DestroyWindow, GetDlgCtrlID, GetDlgItem, GetDlgItemTextW, IsDialogMessageW,
-    MessageBoxW, PostQuitMessage, SendDlgItemMessageW, SendMessageW, SetDlgItemTextW,
-    SetForegroundWindow, SetWindowTextW, ShowWindow, BN_CLICKED, IDCANCEL, IDOK, LBN_SELCHANGE,
-    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, LB_SETHORIZONTALEXTENT,
-    MB_ICONERROR, MB_OK, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_GETFONT, WM_HSCROLL, WM_INITDIALOG,
-    WM_NCDESTROY, WM_SETREDRAW, WM_USER,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW, LoadImageW,
+    MessageBoxW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowPos,
+    SetWindowTextW, ShowWindow, CS_HREDRAW, CS_VREDRAW, HICON, IDC_ARROW, IMAGE_ICON,
+    LR_DEFAULTSIZE, LR_SHARED, MB_ICONERROR, MB_OK, MINMAXINFO, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_SETFOCUS,
+    WM_SIZE, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SIZEBOX, WS_SYSMENU,
 };
 
-use crate::config::{Corner, PetConfig};
-use crate::settings::{self, PetChange};
-use crate::window;
+use crate::settings::{HostMessage, PetChange, SettingsAction, SettingsSnapshot};
+use crate::{config, webview_loader, window};
 
-// Control IDs match the dialog resource in assets/settings.rc.
-const DIALOG: u16 = 101;
-const SCALE_DOWN: i32 = 110;
-const SCALE_VALUE: i32 = 111;
-const SCALE_UP: i32 = 112;
-const ANIMATION: i32 = 113;
-const ANIMATION_VALUE: i32 = 114;
-const CORNERS: [(i32, Corner); 4] = [
-    (120, Corner::TopLeft),
-    (121, Corner::TopRight),
-    (122, Corner::BottomLeft),
-    (123, Corner::BottomRight),
-];
-const REMEMBER_POSITION: i32 = 124;
-const SNAP: i32 = 125;
-const LINES: i32 = 130;
-const LINE_EDIT: i32 = 131;
-const REMOVE_LINE: i32 = 132;
-const RESET_LINES: i32 = 133;
-const AUTO_START: i32 = 140;
-const EXIT: i32 = 141;
+const WINDOW_CLASS: PCWSTR = w!("DesklingSettingsWebViewWindow");
+const DEFAULT_WIDTH_DIP: i32 = 720;
+const DEFAULT_HEIGHT_DIP: i32 = 560;
+const MIN_WIDTH_DIP: i32 = 620;
+const MIN_HEIGHT_DIP: i32 = 480;
 
-const ADD_LINE: i32 = IDOK.0;
-const CLOSE: i32 = IDCANCEL.0;
+// Colors matching the Qingge ice-blue card theme (Win32 COLORREF is 0x00BBGGRR).
+const BG_COLORREF: COLORREF = COLORREF(0x00FF_F8_F2); // #F2F8FF
+const CAPTION_COLORREF: COLORREF = COLORREF(0x00FE_F3_EA); // #EAF3FE
+const CAPTION_TEXT_COLORREF: COLORREF = COLORREF(0x004A_36_25); // #25364A
+const BORDER_COLORREF: COLORREF = COLORREF(0x00F6_E4_D1); // #D1E4F6
 
-const LINE_LIMIT: usize = 511;
-// commctrl.h defines this trackbar message as WM_USER.
-const TBM_GETPOS: u32 = WM_USER;
+const SETTINGS_HTML: &str = include_str!("../assets/settings/index.html");
+const SETTINGS_CSS: &str = include_str!("../assets/settings/style.css");
+const SETTINGS_JS: &str = include_str!("../assets/settings/app.js");
 
-#[derive(Clone, Copy)]
-struct Panel {
+struct PanelState {
     hwnd: HWND,
     pet: HWND,
+    avatar_data_url: String,
+    controller: Option<ICoreWebView2Controller>,
+    webview: Option<ICoreWebView2>,
+    page_ready: bool,
 }
 
 thread_local! {
-    static PANEL: Cell<Option<Panel>> = const { Cell::new(None) };
+    static PANEL: RefCell<Option<PanelState>> = const { RefCell::new(None) };
 }
+
+static REGISTER_CLASS: Once = Once::new();
 
 fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
+    text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-impl Panel {
-    unsafe fn refresh(&self) {
-        let Some(config) = window::pet_config(self.pet) else {
+fn scale_dip(hwnd: HWND, dip: i32) -> i32 {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let dpi = if dpi == 0 { 96 } else { dpi as i32 };
+    (dip * dpi + 48) / 96
+}
+
+fn build_bundled_html() -> String {
+    SETTINGS_HTML
+        .replace("/*__DESKLING_CSS__*/", SETTINGS_CSS)
+        .replace("/*__DESKLING_JS__*/", SETTINGS_JS)
+}
+
+fn webview_user_data_dir() -> PathBuf {
+    let base = config::config_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("webview2")
+}
+
+fn current_snapshot(pet: HWND, avatar_data_url: &str) -> Option<SettingsSnapshot> {
+    let pet_cfg = window::pet_config(pet)?;
+    Some(SettingsSnapshot {
+        pet: pet_cfg,
+        auto_start: window::auto_start(),
+        avatar_data_url: avatar_data_url.to_string(),
+        config_path: config::config_path().to_string_lossy().to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+    })
+}
+
+fn post_host_message(webview: &ICoreWebView2, msg: &HostMessage) {
+    if let Ok(json) = serde_json::to_string(msg) {
+        let wide_json = wide(&json);
+        unsafe {
+            let _ = webview.PostWebMessageAsJson(PCWSTR(wide_json.as_ptr()));
+        }
+    }
+}
+
+fn update_window_title(hwnd: HWND, pet_name: &str) {
+    let title = wide(&format!("Deskling · {pet_name} 设置"));
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+    }
+}
+
+fn push_state_if_ready() {
+    PANEL.with(|slot| {
+        let borrow = slot.borrow();
+        let Some(panel) = borrow.as_ref() else {
             return;
         };
-        let title = wide(&format!("Deskling · {} 设置", config.name));
-        let _ = SetWindowTextW(self.hwnd, PCWSTR(title.as_ptr()));
-        self.refresh_options(&config);
-        self.refresh_lines(&config.lines, None);
-        self.refresh_auto_start();
-    }
+        if let Some(snapshot) = current_snapshot(panel.pet, &panel.avatar_data_url) {
+            update_window_title(panel.hwnd, &snapshot.pet.name);
+            if panel.page_ready {
+                if let Some(webview) = panel.webview.as_ref() {
+                    post_host_message(webview, &HostMessage::State { snapshot });
+                }
+            }
+        }
+    });
+}
 
-    unsafe fn refresh_options(&self, config: &PetConfig) {
-        let scale = wide(&format!("{}×", config.scale));
-        let _ = SetDlgItemTextW(self.hwnd, SCALE_VALUE, PCWSTR(scale.as_ptr()));
-
-        SendDlgItemMessageW(
-            self.hwnd,
-            ANIMATION,
-            TBM_SETPOS,
-            WPARAM(1),
-            LPARAM(settings::animation_step(config.anim_strength)),
-        );
-        self.show_animation_value(config.anim_strength);
-
-        let selected = CORNERS.iter().find(|(_, corner)| *corner == config.corner);
-        let checked = if config.pos.is_none() {
-            selected.map_or(0, |(id, _)| *id)
-        } else {
-            0
-        };
-        let _ = CheckRadioButton(self.hwnd, CORNERS[0].0, CORNERS[3].0, checked);
-        let _ = SetDlgItemTextW(
-            self.hwnd,
-            REMEMBER_POSITION,
-            if config.pos.is_some() {
-                w!("更新记住的位置")
-            } else {
-                w!("记住当前位置")
-            },
-        );
-        set_checked(self.hwnd, SNAP, config.snap_to_corner);
-    }
-
-    unsafe fn show_animation_value(&self, value: f32) {
-        let text = wide(&format!("{value:.2}"));
-        let _ = SetDlgItemTextW(self.hwnd, ANIMATION_VALUE, PCWSTR(text.as_ptr()));
-    }
-
-    unsafe fn refresh_auto_start(&self) {
-        set_checked(self.hwnd, AUTO_START, window::auto_start());
-    }
-
-    unsafe fn refresh_lines(&self, lines: &[String], selection: Option<usize>) {
-        let Ok(list) = GetDlgItem(self.hwnd, LINES) else {
+fn push_toast(level: &str, message: String) {
+    PANEL.with(|slot| {
+        let borrow = slot.borrow();
+        let Some(panel) = borrow.as_ref() else {
             return;
         };
-        SendMessageW(list, WM_SETREDRAW, WPARAM(0), LPARAM(0));
-        SendMessageW(list, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
-        let dc = GetDC(list);
-        let font = SendMessageW(list, WM_GETFONT, WPARAM(0), LPARAM(0));
-        let old_font = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
-        let mut width = 0;
-        for line in lines {
-            let text = wide(line);
-            let result = SendMessageW(
-                list,
-                LB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(text.as_ptr() as isize),
+        if let Some(webview) = panel.webview.as_ref() {
+            post_host_message(
+                webview,
+                &HostMessage::Toast {
+                    level: level.to_string(),
+                    message,
+                },
             );
-            if result.0 < 0 {
-                break;
-            }
-            let mut size = SIZE::default();
-            if GetTextExtentPoint32W(dc, &text[..text.len() - 1], &mut size).as_bool() {
-                width = width.max(size.cx + 8);
-            }
         }
-        let _ = SelectObject(dc, old_font);
-        let _ = ReleaseDC(list, dc);
-        SendMessageW(
-            list,
-            LB_SETHORIZONTALEXTENT,
-            WPARAM(width as usize),
-            LPARAM(0),
-        );
-        if let Some(index) = selection.filter(|&index| index < lines.len()) {
-            SendMessageW(list, LB_SETCURSEL, WPARAM(index), LPARAM(0));
-        }
-        SendMessageW(list, WM_SETREDRAW, WPARAM(1), LPARAM(0));
-        let _ = InvalidateRect(list, None, true);
-        self.refresh_remove_button();
-    }
+    });
+}
 
-    unsafe fn line_selection(&self) -> Option<usize> {
-        let index = SendDlgItemMessageW(self.hwnd, LINES, LB_GETCURSEL, WPARAM(0), LPARAM(0));
-        usize::try_from(index.0).ok()
-    }
+fn handle_web_action(raw_json: &str) {
+    let action: SettingsAction = match serde_json::from_str(raw_json) {
+        Ok(a) => a,
+        Err(_) => return,
+    };
 
-    unsafe fn refresh_remove_button(&self) {
-        if let Ok(button) = GetDlgItem(self.hwnd, REMOVE_LINE) {
-            let _ = EnableWindow(button, self.line_selection().is_some());
-        }
-    }
+    let Some((hwnd, pet)) = PANEL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|panel| (panel.hwnd, panel.pet))
+    }) else {
+        return;
+    };
 
-    unsafe fn edit_pet(&self, change: PetChange) -> Option<PetConfig> {
-        match window::update_pet(self.pet, change) {
-            Ok(config) => Some(config),
-            Err(error) => {
-                self.refresh_options_if_open();
-                show_error(self.hwnd, w!("设置保存失败"), &error);
-                None
+    match action {
+        SettingsAction::Ready => {
+            PANEL.with(|slot| {
+                if let Some(panel) = slot.borrow_mut().as_mut() {
+                    panel.page_ready = true;
+                }
+            });
+            push_state_if_ready();
+        }
+        SettingsAction::PreviewAnimation { value } => {
+            window::preview_animation(pet, value);
+        }
+        SettingsAction::PreviewLine { text } => {
+            window::preview_line(pet, text);
+        }
+        SettingsAction::PokePet => {
+            window::poke_pet(pet);
+        }
+        SettingsAction::SetAutoStart { enabled } => {
+            if let Err(error) = window::set_auto_start(enabled) {
+                push_toast("error", format!("开机自启设置失败：{error}"));
+            }
+            push_state_if_ready();
+        }
+        SettingsAction::OpenConfigDir => {
+            if let Err(error) = window::open_config_dir() {
+                push_toast("error", format!("无法打开配置目录：{error}"));
             }
         }
-    }
-
-    unsafe fn refresh_options_if_open(&self) {
-        if let Some(config) = window::pet_config(self.pet) {
-            self.refresh_options(&config);
+        SettingsAction::QuitApp => unsafe {
+            let _ = DestroyWindow(hwnd);
+            PostQuitMessage(0);
+        },
+        other => {
+            let change = match other {
+                SettingsAction::Rename { name } => PetChange::Rename(name),
+                SettingsAction::SetScale { scale } => PetChange::SetScale(scale),
+                SettingsAction::SetAnimation { value } => PetChange::Animation(value),
+                SettingsAction::SetCorner { corner } => PetChange::Corner(corner),
+                SettingsAction::RememberPosition => PetChange::RememberPosition,
+                SettingsAction::SetSnap { enabled } => PetChange::Snap(enabled),
+                SettingsAction::SetHideOnFullscreen { enabled } => {
+                    PetChange::HideOnFullscreen(enabled)
+                }
+                SettingsAction::AddLine { text } => PetChange::AddLine(text),
+                SettingsAction::RemoveLine { index } => PetChange::RemoveLine(index),
+                SettingsAction::ResetLines => PetChange::ResetLines,
+                _ => return,
+            };
+            if let Err(error) = window::update_pet(pet, change) {
+                push_toast("error", format!("设置保存失败：{error}"));
+            }
+            push_state_if_ready();
         }
-    }
-
-    unsafe fn command(&self, id: i32, notification: u32) -> bool {
-        if id == LINES && notification == LBN_SELCHANGE {
-            self.refresh_remove_button();
-            return true;
-        }
-        if notification != BN_CLICKED {
-            return false;
-        }
-        let change = match id {
-            CLOSE => {
-                let _ = DestroyWindow(self.hwnd);
-                return true;
-            }
-            EXIT => {
-                let _ = DestroyWindow(self.hwnd);
-                PostQuitMessage(0);
-                return true;
-            }
-            AUTO_START => {
-                if let Err(error) = window::set_auto_start(is_checked(self.hwnd, AUTO_START)) {
-                    show_error(self.hwnd, w!("设置保存失败"), &error);
-                }
-                self.refresh_auto_start();
-                return true;
-            }
-            ADD_LINE => {
-                let mut text = [0; LINE_LIMIT + 1];
-                let len = GetDlgItemTextW(self.hwnd, LINE_EDIT, &mut text) as usize;
-                let text = String::from_utf16_lossy(&text[..len]);
-                if text.trim().is_empty() {
-                    return true;
-                }
-                if let Some(config) = self.edit_pet(PetChange::AddLine(text)) {
-                    let _ = SetDlgItemTextW(self.hwnd, LINE_EDIT, w!(""));
-                    self.refresh_lines(&config.lines, config.lines.len().checked_sub(1));
-                    if let Ok(edit) = GetDlgItem(self.hwnd, LINE_EDIT) {
-                        let _ = SetFocus(edit);
-                    }
-                }
-                return true;
-            }
-            REMOVE_LINE => {
-                if let Some(index) = self.line_selection() {
-                    if let Some(config) = self.edit_pet(PetChange::RemoveLine(index)) {
-                        let selection = config
-                            .lines
-                            .len()
-                            .checked_sub(1)
-                            .map(|last| index.min(last));
-                        if selection.is_none() {
-                            if let Ok(edit) = GetDlgItem(self.hwnd, LINE_EDIT) {
-                                let _ = SetFocus(edit);
-                            }
-                        }
-                        self.refresh_lines(&config.lines, selection);
-                    }
-                }
-                return true;
-            }
-            RESET_LINES => {
-                if let Some(config) = self.edit_pet(PetChange::ResetLines) {
-                    self.refresh_lines(&config.lines, None);
-                }
-                return true;
-            }
-            SCALE_DOWN => PetChange::ScaleDown,
-            SCALE_UP => PetChange::ScaleUp,
-            SNAP => PetChange::Snap(is_checked(self.hwnd, SNAP)),
-            REMEMBER_POSITION => PetChange::RememberPosition,
-            _ => {
-                let Some((_, corner)) = CORNERS.iter().find(|(control, _)| id == *control) else {
-                    return false;
-                };
-                PetChange::Corner(*corner)
-            }
-        };
-        if let Some(config) = self.edit_pet(change) {
-            self.refresh_options(&config);
-        }
-        true
     }
 }
 
-unsafe fn is_checked(hwnd: HWND, id: i32) -> bool {
-    IsDlgButtonChecked(hwnd, id) == BST_CHECKED.0
+unsafe fn sync_controller_bounds(hwnd: HWND, controller: &ICoreWebView2Controller) {
+    let mut rect = RECT::default();
+    if GetClientRect(hwnd, &mut rect).is_ok() {
+        let _ = controller.SetBounds(rect);
+    }
 }
 
-unsafe fn set_checked(hwnd: HWND, id: i32, checked: bool) {
-    let _ = CheckDlgButton(hwnd, id, if checked { BST_CHECKED } else { BST_UNCHECKED });
+unsafe fn apply_dwm_chrome(hwnd: HWND) {
+    let corner = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        &corner as *const _ as *const _,
+        std::mem::size_of_val(&corner) as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_CAPTION_COLOR,
+        &CAPTION_COLORREF as *const _ as *const _,
+        std::mem::size_of_val(&CAPTION_COLORREF) as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_TEXT_COLOR,
+        &CAPTION_TEXT_COLORREF as *const _ as *const _,
+        std::mem::size_of_val(&CAPTION_TEXT_COLORREF) as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_BORDER_COLOR,
+        &BORDER_COLORREF as *const _ as *const _,
+        std::mem::size_of_val(&BORDER_COLORREF) as u32,
+    );
 }
 
 unsafe fn show_error(hwnd: HWND, title: PCWSTR, error: &str) {
@@ -287,129 +265,334 @@ unsafe fn show_error(hwnd: HWND, title: PCWSTR, error: &str) {
     MessageBoxW(hwnd, PCWSTR(text.as_ptr()), title, MB_OK | MB_ICONERROR);
 }
 
-unsafe extern "system" fn dialog_proc(
+unsafe fn init_webview(hwnd: HWND) {
+    let user_data_dir = webview_user_data_dir();
+    let _ = std::fs::create_dir_all(&user_data_dir);
+
+    let env_handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+        move |result, env| {
+            if let Err(err) = result {
+                show_error(
+                    hwnd,
+                    w!("无法初始化设置界面"),
+                    &format!("创建 WebView2 环境失败：{err}"),
+                );
+                let _ = DestroyWindow(hwnd);
+                return Ok(());
+            }
+            let Some(env) = env else {
+                show_error(hwnd, w!("无法初始化设置界面"), "WebView2 环境为空。");
+                let _ = DestroyWindow(hwnd);
+                return Ok(());
+            };
+
+            let ctrl_handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+                move |result, controller| {
+                    if let Err(err) = result {
+                        show_error(
+                            hwnd,
+                            w!("无法初始化设置界面"),
+                            &format!("创建 WebView2 控制器失败：{err}"),
+                        );
+                        let _ = DestroyWindow(hwnd);
+                        return Ok(());
+                    }
+                    let Some(controller) = controller else {
+                        return Ok(());
+                    };
+
+                    // If the window was already closed while WebView2 was initializing, close cleanly.
+                    let still_open = PANEL.with(|slot| {
+                        slot.borrow()
+                            .as_ref()
+                            .is_some_and(|panel| panel.hwnd == hwnd)
+                    });
+                    if !still_open {
+                        let _ = controller.Close();
+                        return Ok(());
+                    }
+
+                    if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
+                        let _ = ctrl2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                            A: 255,
+                            R: 0xF2,
+                            G: 0xF8,
+                            B: 0xFF,
+                        });
+                    }
+                    sync_controller_bounds(hwnd, &controller);
+                    let _ = controller.SetIsVisible(true);
+
+                    if let Ok(webview) = controller.CoreWebView2() {
+                        if let Ok(settings) = webview.Settings() {
+                            let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                            let _ = settings.SetIsStatusBarEnabled(false);
+                            let _ = settings.SetIsZoomControlEnabled(false);
+                            let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
+                        }
+
+                        let mut token = EventRegistrationToken::default();
+                        let msg_handler = WebMessageReceivedEventHandler::create(Box::new(
+                            move |_webview, args| {
+                                if let Some(args) = args {
+                                    let mut raw = PWSTR::null();
+                                    if args.WebMessageAsJson(&mut raw).is_ok() {
+                                        let json = take_pwstr(raw);
+                                        handle_web_action(&json);
+                                    }
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let _ = webview.add_WebMessageReceived(&msg_handler, &mut token);
+
+                        let html = wide(&build_bundled_html());
+                        let _ = webview.NavigateToString(PCWSTR(html.as_ptr()));
+
+                        PANEL.with(|slot| {
+                            if let Some(panel) = slot.borrow_mut().as_mut() {
+                                if panel.hwnd == hwnd {
+                                    panel.controller = Some(controller.clone());
+                                    panel.webview = Some(webview);
+                                }
+                            }
+                        });
+                    }
+                    let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    Ok(())
+                },
+            ));
+
+            if let Err(err) = env.CreateCoreWebView2Controller(hwnd, &ctrl_handler) {
+                show_error(
+                    hwnd,
+                    w!("无法初始化设置界面"),
+                    &format!("启动 WebView2 视图失败：{err}"),
+                );
+                let _ = DestroyWindow(hwnd);
+            }
+            Ok(())
+        },
+    ));
+
+    if let Err(err) = webview_loader::create_environment(&user_data_dir, &env_handler) {
+        show_error(hwnd, w!("无法打开设置界面"), &err);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+unsafe fn register_window_class(instance: HINSTANCE) {
+    REGISTER_CLASS.call_once(|| {
+        let icon = LoadImageW(
+            instance,
+            PCWSTR(1usize as *const u16),
+            IMAGE_ICON,
+            0,
+            0,
+            LR_DEFAULTSIZE | LR_SHARED,
+        )
+        .ok()
+        .map(|h| HICON(h.0))
+        .unwrap_or_default();
+
+        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        let bg_brush = CreateSolidBrush(BG_COLORREF);
+
+        let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(settings_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: icon,
+            hCursor: cursor,
+            hbrBackground: bg_brush,
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: WINDOW_CLASS,
+        };
+        let _ = RegisterClassW(&wc);
+    });
+}
+
+unsafe extern "system" fn settings_wndproc(
     hwnd: HWND,
-    message: u32,
+    msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-) -> isize {
-    match message {
-        WM_INITDIALOG => {
-            let panel = Panel {
-                hwnd,
-                pet: HWND(lparam.0 as *mut _),
-            };
-            PANEL.set(Some(panel));
-            SendDlgItemMessageW(
-                hwnd,
-                LINE_EDIT,
-                EM_SETLIMITTEXT,
-                WPARAM(LINE_LIMIT),
-                LPARAM(0),
-            );
-            SendDlgItemMessageW(
-                hwnd,
-                ANIMATION,
-                TBM_SETRANGEMAX,
-                WPARAM(0),
-                LPARAM(settings::ANIMATION_STEPS),
-            );
-            SendDlgItemMessageW(hwnd, ANIMATION, TBM_SETLINESIZE, WPARAM(0), LPARAM(5));
-            SendDlgItemMessageW(hwnd, ANIMATION, TBM_SETPAGESIZE, WPARAM(0), LPARAM(20));
-            panel.refresh();
-            1
-        }
-        WM_COMMAND => {
-            let id = (wparam.0 & 0xffff) as i32;
-            let notification = (wparam.0 >> 16) as u32;
-            PANEL
-                .get()
-                .is_some_and(|panel| panel.hwnd == hwnd && panel.command(id, notification))
-                as isize
-        }
-        WM_HSCROLL if lparam.0 != 0 && GetDlgCtrlID(HWND(lparam.0 as *mut _)) == ANIMATION => {
-            if (wparam.0 & 0xffff) as u32 == TB_ENDTRACK {
-                return 1;
-            }
-            if let Some(panel) = PANEL.get().filter(|panel| panel.hwnd == hwnd) {
-                let position =
-                    SendDlgItemMessageW(hwnd, ANIMATION, TBM_GETPOS, WPARAM(0), LPARAM(0));
-                let value = settings::animation_value(position.0);
-                if let Some(config) = panel.edit_pet(PetChange::Animation(value)) {
-                    panel.show_animation_value(config.anim_strength);
+) -> LRESULT {
+    match msg {
+        WM_SIZE => {
+            PANEL.with(|slot| {
+                if let Some(panel) = slot.borrow().as_ref().filter(|p| p.hwnd == hwnd) {
+                    if let Some(ctrl) = panel.controller.as_ref() {
+                        sync_controller_bounds(hwnd, ctrl);
+                    }
                 }
-            }
-            1
+            });
+            LRESULT(0)
+        }
+        WM_SETFOCUS => {
+            PANEL.with(|slot| {
+                if let Some(panel) = slot.borrow().as_ref().filter(|p| p.hwnd == hwnd) {
+                    if let Some(ctrl) = panel.controller.as_ref() {
+                        let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
+            mmi.ptMinTrackSize.x = scale_dip(hwnd, MIN_WIDTH_DIP);
+            mmi.ptMinTrackSize.y = scale_dip(hwnd, MIN_HEIGHT_DIP);
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let suggested = &*(lparam.0 as *const RECT);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                suggested.left,
+                suggested.top,
+                suggested.right - suggested.left,
+                suggested.bottom - suggested.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            PANEL.with(|slot| {
+                if let Some(panel) = slot.borrow().as_ref().filter(|p| p.hwnd == hwnd) {
+                    if let Some(ctrl) = panel.controller.as_ref() {
+                        sync_controller_bounds(hwnd, ctrl);
+                    }
+                }
+            });
+            LRESULT(0)
         }
         WM_CLOSE => {
             let _ = DestroyWindow(hwnd);
-            1
+            LRESULT(0)
         }
-        WM_NCDESTROY => {
-            if PANEL.get().is_some_and(|panel| panel.hwnd == hwnd) {
-                PANEL.set(None);
+        WM_DESTROY => {
+            let closed = PANEL.with(|slot| {
+                let mut borrow = slot.borrow_mut();
+                if borrow.as_ref().is_some_and(|p| p.hwnd == hwnd) {
+                    borrow.take()
+                } else {
+                    None
+                }
+            });
+            if let Some(panel) = closed {
+                if let Some(ctrl) = panel.controller {
+                    let _ = ctrl.Close();
+                }
             }
-            0
+            LRESULT(0)
         }
-        _ => 0,
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
 pub fn show(pet: HWND) {
     unsafe {
-        if let Some(mut panel) = PANEL.get() {
-            if panel.pet != pet {
-                panel.pet = pet;
-                PANEL.set(Some(panel));
-                let _ = SetDlgItemTextW(panel.hwnd, LINE_EDIT, w!(""));
-                panel.refresh();
+        let already_open = PANEL.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            if let Some(panel) = borrow.as_mut() {
+                if panel.pet != pet {
+                    panel.pet = pet;
+                    panel.avatar_data_url = window::pet_avatar_data_url(pet);
+                }
+                let hwnd = panel.hwnd;
+                Some(hwnd)
             } else {
-                panel.refresh_options_if_open();
-                panel.refresh_auto_start();
+                None
             }
-            let _ = SetForegroundWindow(panel.hwnd);
+        });
+
+        if let Some(hwnd) = already_open {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+            push_state_if_ready();
             return;
         }
 
-        let controls = INITCOMMONCONTROLSEX {
-            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_BAR_CLASSES,
-        };
-        if !InitCommonControlsEx(&controls).as_bool() {
-            show_error(
-                HWND::default(),
-                w!("无法打开设置面板"),
-                "无法初始化设置控件。",
-            );
+        let Ok(module) = GetModuleHandleW(None) else {
             return;
-        }
-        let dialog = GetModuleHandleW(None).and_then(|module| {
-            CreateDialogParamW(
-                HINSTANCE(module.0),
-                PCWSTR(DIALOG as usize as *const u16),
-                None,
-                Some(dialog_proc),
-                LPARAM(pet.0 as isize),
+        };
+        let instance = HINSTANCE(module.0);
+        register_window_class(instance);
+
+        let pet_name = window::pet_config(pet)
+            .map(|c| c.name)
+            .unwrap_or_else(|| "晴歌".to_string());
+        let title = wide(&format!("Deskling · {pet_name} 设置"));
+
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_SIZEBOX | WS_CLIPCHILDREN;
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_APPWINDOW,
+            WINDOW_CLASS,
+            PCWSTR(title.as_ptr()),
+            style,
+            0,
+            0,
+            DEFAULT_WIDTH_DIP,
+            DEFAULT_HEIGHT_DIP,
+            None,
+            None,
+            instance,
+            None,
+        ) else {
+            show_error(HWND::default(), w!("无法打开设置界面"), "创建设置窗口失败。");
+            return;
+        };
+
+        // Size & center on the monitor where the pet lives, respecting DPI.
+        let width = scale_dip(hwnd, DEFAULT_WIDTH_DIP);
+        let height = scale_dip(hwnd, DEFAULT_HEIGHT_DIP);
+        let mon = MonitorFromWindow(pet, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let (x, y) = if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let work = mi.rcWork;
+            (
+                work.left + ((work.right - work.left) - width) / 2,
+                work.top + ((work.bottom - work.top) - height) / 2,
             )
+        } else {
+            (120, 120)
+        };
+        let _ = SetWindowPos(hwnd, None, x, y, width, height, SWP_NOZORDER);
+        apply_dwm_chrome(hwnd);
+
+        let avatar_data_url = window::pet_avatar_data_url(pet);
+        PANEL.with(|slot| {
+            *slot.borrow_mut() = Some(PanelState {
+                hwnd,
+                pet,
+                avatar_data_url,
+                controller: None,
+                webview: None,
+                page_ready: false,
+            });
         });
-        match dialog {
-            Ok(hwnd) => {
-                let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = SetForegroundWindow(hwnd);
-            }
-            Err(error) => show_error(HWND::default(), w!("无法打开设置面板"), &error.to_string()),
-        }
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        init_webview(hwnd);
     }
 }
 
 pub fn refresh_options(pet: HWND) {
-    if let Some(panel) = PANEL.get().filter(|panel| panel.pet == pet) {
-        unsafe { panel.refresh_options_if_open() };
+    let matches = PANEL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|panel| panel.pet == pet)
+    });
+    if matches {
+        push_state_if_ready();
     }
 }
 
-pub fn translate_message(msg: &MSG) -> bool {
-    PANEL
-        .get()
-        .is_some_and(|panel| unsafe { IsDialogMessageW(panel.hwnd, msg).as_bool() })
+pub fn translate_message(_msg: &MSG) -> bool {
+    false
 }
